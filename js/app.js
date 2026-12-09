@@ -289,7 +289,10 @@ async function characterCard() {
   const options = sel => (m.posable ? `<option value="${Mood.POSE}" ${sel === Mood.POSE ? 'selected' : ''}>ท่าที่แอปทำให้</option>` : '')
     + `<option value="-1" ${sel === -1 ? 'selected' : ''}>ยืนนิ่ง</option>` + m.clips.map((c, i) =>
     `<option value="${i}" ${i === sel ? 'selected' : ''}>ท่า ${i + 1} · ${U.esc(c.name || 'ไม่มีชื่อ')} (${c.duration.toFixed(1)} วิ)</option>`).join('');
+  const stuck = await Mood.modelBlocked();
   return `<section class="card" id="char-card">${head}
+    ${stuck ? `<p class="note">ครั้งก่อนเปิดโมเดลนี้แล้วแอปค้าง เลยใช้ตัวการ์ตูนเดิมแทนไปก่อน ลองใหม่ได้ ถ้ายังค้างอีก ให้กด "กลับไปใช้ตัวเดิม" หรือใช้ไฟล์ที่เล็กกว่านี้</p>
+      <button class="btn block" data-act="char-retry">ลองเปิดโมเดลอีกครั้ง</button>` : ''}
     <p class="small">ใช้โมเดล <b>${U.esc(m.name)}</b> (${(m.size / 1048576).toFixed(1)} MB) เก็บไว้ในเครื่องนี้เท่านั้น</p>
     ${m.clips.length || m.posable
       ? `<p class="muted small">เลือกท่าที่จะเล่นตามเงินที่เหลือ${m.posable ? ' "ท่าที่แอปทำให้" คือท่าดีใจ/เศร้าที่แอปขยับโครงกระดูกให้เอง' : ''}</p>
@@ -707,6 +710,7 @@ function bindGlobal() {
       'cloud-restore': () => { closeSheet(); openCloudRestore(); },
       'char-pick': () => $('#char-file').click(),
       'char-reset': resetCharacter,
+      'char-retry': () => { Mood.retryModel(); location.hash = '#mood'; },
     };
     if (actions[act]) {
       e.preventDefault();

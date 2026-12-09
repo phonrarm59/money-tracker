@@ -204,6 +204,20 @@
       await until(() => document.querySelector('#mood-stage.mood-ready, #mood-stage.mood-failed'), 15000);
       await until(() => Mood.figure().clip === 'Bounce');
       eq('own model: shown instead of the man, playing', Mood.figure(), { own: true, clip: 'Bounce' });
+      // A model that crashed the page last time is not loaded again until the user says so
+      await until(() => localStorage.getItem(window.MONEY_DB_NAME + '-character:loading') === null, 8000);
+      localStorage.setItem(window.MONEY_DB_NAME + '-character:loading', String((await Mood.modelInfo()).savedAt));
+      location.hash = '#home';
+      await until(() => document.querySelector('.stats'));
+      location.hash = '#mood';
+      await until(() => document.querySelector('#mood-stage.mood-ready'), 8000);
+      eq('own model: after a crash the man is shown', Mood.figure().own, false);
+      location.hash = '#settings';
+      const retry = await until(() => document.querySelector('[data-act="char-retry"]'));
+      eq('own model: settings say why and offer a retry', Boolean(retry) && /ค้าง/.test(document.querySelector('#char-card').textContent), true);
+      retry.click();
+      await until(() => Mood.figure().clip === 'Bounce', 8000);
+      eq('own model: retry shows it again', Mood.figure(), { own: true, clip: 'Bounce' });
       location.hash = '#settings';
       const still = await until(() => document.querySelector(`[data-char-mood="${S.mood.mood}"]`));
       still.value = '-1';

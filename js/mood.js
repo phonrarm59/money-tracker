@@ -14,8 +14,8 @@
 const Mood = (() => {
   const THREE_URL = new URL('vendor/three.module.min.js', document.currentScript.src).href;
   const LOADER_URL = new URL('vendor/GLTFLoader.js', document.currentScript.src).href;
-  // Test pages set MONEY_DB_NAME, so their model database is separate too
-  const MODEL_DB = (window.MONEY_DB_NAME || 'money-db') + '-character';
+  // Test and demo pages set MONEY_DB_NAME (some after this file loads), so their model database is separate too
+  const modelDbName = () => (window.MONEY_DB_NAME || 'money-db') + '-character';
   const MOOD_KEYS = ['ecstatic', 'happy', 'neutral', 'sad', 'miserable'];
   const FIG_HEIGHT = 2.7; // a model (hair included) is scaled to about the built-in man's size
   let T = null;
@@ -377,6 +377,8 @@ const Mood = (() => {
       playFor(state.mood);
       if (c.fig.index === POSE) poseFigure(c.fig, state.mood, t, dt);
       else c.fig.mixer.update(dt);
+      // Drawn for a while without crashing the page: no need to hold it back next time
+      if (!c.fig.fine && ++c.fig.frames > 30) { c.fig.fine = true; markFine(); }
     } else {
       apply(pose(state.mood, t), dt);
     }
@@ -388,7 +390,7 @@ const Mood = (() => {
 
   function modelDb() {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(MODEL_DB, 1);
+      const req = indexedDB.open(modelDbName(), 1);
       req.onupgradeneeded = () => req.result.createObjectStore('files');
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -408,6 +410,120 @@ const Mood = (() => {
     } finally {
       db.close();
     }
+  }
+
+  // ---------- making a model light enough for a phone ----------
+  // Game models can carry dozens of 2048px textures: about 1 GB once decoded, which crashes a phone's
+  // browser. Before keeping a model, identical images are shared and each image is shrunk (one at a
+  // time, so memory stays low): the more detail in the file, the larger it stays.
+  const SHRUNK = 1; // meta.shrunk: version of this step the stored copy has been through
+
+  function imageSide(bytes) {
+    if (bytes > 100000) return 1024;
+    if (bytes > 20000) return 512;
+    return 256;
+  }
+
+  async function decodeImage(blob) {
+    if (window.createImageBitmap) return createImageBitmap(blob);
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return img;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function shrinkImage(bytes, mime) {
+    const img = await decodeImage(new Blob([bytes], { type: mime || 'image/png' }));
+    const w = img.width, h = img.height;
+    const k = Math.min(1, imageSide(bytes.length) / Math.max(w, h));
+    if (k === 1) {
+      if (img.close) img.close();
+      return null; // already small: keep it as it is
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * k));
+    canvas.height = Math.max(1, Math.round(h * k));
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    if (img.close) img.close();
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+    canvas.width = canvas.height = 0;
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+
+  // Returns a new .glb (ArrayBuffer) with shared, smaller images; the rest of the file is unchanged
+  async function shrinkGlb(data) {
+    const dv = new DataView(data);
+    const jsonLen = dv.getUint32(12, true);
+    const json = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 20, jsonLen)));
+    const binStart = 20 + jsonLen + 8;
+    const binLen = data.byteLength > binStart ? dv.getUint32(20 + jsonLen, true) : 0;
+    const images = json.images || [];
+    if (!images.some(im => im.bufferView !== undefined)) return data;
+    const parts = [new Uint8Array(data, binStart, binLen)];
+    let end = binLen;
+    const seen = new Map(); // image bytes → first image index with them
+    const sameAs = [];
+    for (let i = 0; i < images.length; i++) {
+      const im = images[i];
+      if (im.bufferView === undefined) continue;
+      const view = json.bufferViews[im.bufferView];
+      const bytes = new Uint8Array(data, binStart + (view.byteOffset || 0), view.byteLength);
+      const key = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1', bytes))).join(',');
+      if (seen.has(key)) { sameAs[i] = seen.get(key); continue; }
+      seen.set(key, i);
+      const small = await shrinkImage(bytes, im.mimeType);
+      if (!small) continue;
+      const pad = (4 - (end % 4)) % 4;
+      if (pad) parts.push(new Uint8Array(pad));
+      end += pad;
+      json.bufferViews.push({ buffer: 0, byteOffset: end, byteLength: small.length });
+      im.bufferView = json.bufferViews.length - 1;
+      im.mimeType = 'image/png';
+      parts.push(small);
+      end += small.length;
+    }
+    // Textures of a repeated image use the first copy, so it is decoded once
+    for (const t of json.textures || []) if (sameAs[t.source] !== undefined) t.source = sameAs[t.source];
+    const pad = (4 - (end % 4)) % 4;
+    if (pad) parts.push(new Uint8Array(pad));
+    end += pad;
+    json.buffers[0].byteLength = end;
+    let jsonBytes = new TextEncoder().encode(JSON.stringify(json));
+    const jsonPad = (4 - (jsonBytes.length % 4)) % 4;
+    const total = 12 + 8 + jsonBytes.length + jsonPad + 8 + end;
+    const out = new Uint8Array(total);
+    const o = new DataView(out.buffer);
+    o.setUint32(0, 0x46546C67, true);
+    o.setUint32(4, 2, true);
+    o.setUint32(8, total, true);
+    o.setUint32(12, jsonBytes.length + jsonPad, true);
+    o.setUint32(16, 0x4E4F534A, true);
+    out.set(jsonBytes, 20);
+    out.fill(0x20, 20 + jsonBytes.length, 20 + jsonBytes.length + jsonPad);
+    let at = 20 + jsonBytes.length + jsonPad;
+    o.setUint32(at, end, true);
+    o.setUint32(at + 4, 0x004E4942, true);
+    at += 8;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    jsonBytes = null;
+    return out.buffer;
+  }
+
+  // A model that crashed the page last time is not loaded again (the app opens on this tab, so it would crash every time)
+  const tryKey = () => modelDbName() + ':loading';
+  function blocked(info) {
+    try { return localStorage.getItem(tryKey()) === String(info.savedAt); } catch { return false; }
+  }
+  function markTrying(info) {
+    try { localStorage.setItem(tryKey(), String(info.savedAt)); } catch { /* private mode */ }
+  }
+  function markFine() {
+    try { localStorage.removeItem(tryKey()); } catch { /* private mode */ }
   }
 
   async function loadGltf(data) {
@@ -440,11 +556,12 @@ const Mood = (() => {
 
   // Checks and keeps a picked .glb file; resolves with its info
   async function saveModel(file) {
-    const data = await file.arrayBuffer();
+    let data = await file.arrayBuffer();
     const magic = new TextDecoder().decode(new Uint8Array(data, 0, Math.min(4, data.byteLength)));
     if (magic !== 'glTF') throw new Error('ไฟล์นี้ไม่ใช่โมเดล .glb');
     let gltf;
     try {
+      data = await shrinkGlb(data);
       gltf = await loadGltf(data);
     } catch (err) {
       throw new Error(`เปิดโมเดลไม่ได้: ${err.message || err}`);
@@ -455,7 +572,7 @@ const Mood = (() => {
     const clips = gltf.animations.map(a => ({ name: a.name || '', duration: a.duration }));
     const rig = findRig(gltf.scene);
     const map = rig ? Object.fromEntries(MOOD_KEYS.map(k => [k, POSE])) : guessMap(clips);
-    const info = { name: file.name || 'model.glb', size: data.byteLength, savedAt: Date.now(), clips, map, posable: Boolean(rig) };
+    const info = { name: file.name || 'model.glb', size: file.size || data.byteLength, savedAt: Date.now(), clips, map, posable: Boolean(rig), shrunk: SHRUNK };
     try {
       await modelTx('readwrite', s => { s.put(data, 'data'); return s.put(info, 'info'); });
     } catch (err) {
@@ -476,8 +593,18 @@ const Mood = (() => {
     await modelTx('readwrite', s => s.put(info, 'info'));
   }
 
+  // True when the model crashed the page last time and the built-in man is shown instead
+  async function modelBlocked() {
+    const info = await modelInfo();
+    return Boolean(info && blocked(info));
+  }
+  function retryModel() {
+    markFine();
+  }
+
   // Back to the built-in man; the file is deleted from this device
   async function clearModel() {
+    markFine();
     await modelTx('readwrite', s => { s.delete('data'); return s.delete('info'); });
     meta = null;
     parsed = null;
@@ -487,9 +614,18 @@ const Mood = (() => {
   // Shows the user's model (loaded once per session) or the built-in man
   async function ensureFigure() {
     const info = await modelInfo();
-    if (!info) return showFigure(null);
+    if (!info || blocked(info)) return showFigure(null);
     if (!parsed || parsed.savedAt !== info.savedAt) {
-      const p = modelTx('readonly', s => s.get('data')).then(loadGltf).then(gltf => ({ savedAt: info.savedAt, gltf }));
+      markTrying(info); // cleared once it has been drawn for a while (frame)
+      const p = (async () => {
+        let data = await modelTx('readonly', s => s.get('data'));
+        if (info.shrunk !== SHRUNK) { // kept before this step existed
+          data = await shrinkGlb(data);
+          info.shrunk = SHRUNK;
+          await modelTx('readwrite', s => { s.put(data, 'data'); return s.put(info, 'info'); });
+        }
+        return { savedAt: info.savedAt, gltf: await loadGltf(data) };
+      })();
       p.savedAt = info.savedAt;
       p.catch(() => { if (parsed === p) parsed = null; });
       parsed = p;
@@ -556,7 +692,7 @@ const Mood = (() => {
     holder.add(c.cloud);
     c.cloud.position.set(0, FIG_HEIGHT + 0.45, 0);
     c.cloud.scale.setScalar(1.3);
-    c.fig = { src: loaded, holder, model, mixer, clips, rig: loaded.rig, action: null, index: null, cur: null };
+    c.fig = { src: loaded, holder, model, mixer, clips, rig: loaded.rig, action: null, index: null, cur: null, frames: 0, fine: false };
   }
 
   // ---------- the app's own poses for a model with a known skeleton ----------
@@ -822,5 +958,5 @@ const Mood = (() => {
     stage = null;
   }
 
-  return { mount, set, unmount, modelInfo, saveModel, setClip, clearModel, figure, POSE };
+  return { mount, set, unmount, modelInfo, saveModel, setClip, clearModel, modelBlocked, retryModel, figure, POSE };
 })();
