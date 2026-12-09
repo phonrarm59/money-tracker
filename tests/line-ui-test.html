@@ -55,6 +55,7 @@
   <script src="../js/charts.js"></script>
   <script src="../js/line.js"></script>
   <script src="../js/cloud.js"></script>
+  <script src="../js/mood.js"></script>
   <script src="../js/app.js"></script>
   <!-- A module with top-level await holds back the load event until the checks finish -->
   <script type="module">
@@ -137,12 +138,25 @@
       // Old data: a transaction that only had a category keeps the category name as its text
       eq('old category kept as text', [(await DB.get('transactions', 901)).note, (await DB.get('transactions', 902)).note], ['อาหาร', 'ก๋วยเตี๋ยว']);
 
+      // Mood tab: the pose follows the money left (in satang), edges included
+      eq('mood ranges', [1500000, 1000000, 999999, 600000, 599999, 300000, 299999, 100000, 99999, 0, -50000].map(v => moodFor(v).key),
+        ['ecstatic', 'ecstatic', 'happy', 'happy', 'neutral', 'neutral', 'sad', 'sad', 'miserable', 'miserable', 'miserable']);
+      location.hash = '#mood';
+      const stage = await until(() => document.querySelector('#mood-stage'));
+      eq('mood tab: balance card and 5 poses', [Boolean(document.querySelector('.mood-balance-num')), document.querySelectorAll('[data-act="mood-preview"]').length], [true, 5]);
+      eq('mood tab: pose matches the money left', document.querySelector('.mood-chips .on').dataset.mood, S.moodActual);
+      eq('mood tab: no add button', getComputedStyle(document.querySelector('#fab')).display, 'none');
+      eq('mood scene loads (or shows the emoji fallback)', Boolean(await until(() => stage.matches('.mood-ready, .mood-failed'), 15000)), true);
+      document.querySelector('[data-act="mood-preview"][data-mood="miserable"]').click();
+      eq('preview another pose', [document.querySelector('#mood-bubble').textContent.includes('จะหมดตัว'), document.querySelector('.mood-chips .on').dataset.mood, S.mood.mood], [true, 'miserable', 'miserable']);
+      eq('preview keeps the scene', document.querySelector('#mood-stage') === stage, true);
+
       // Home: no category sections, latest entries can be tapped to edit
       location.hash = '#home';
       await until(() => document.querySelector('.recent'));
       eq('no category sections on home', /หมวด/.test(document.querySelector('#view').textContent), false);
       eq('old per-category budget becomes the total', document.querySelector('.hero-sub').textContent.includes('฿3,000'), true);
-      eq('bottom bar drawn', [...document.querySelectorAll('#tabs a')].map(x => x.dataset.view), ['home', 'list', 'budget', 'settings']);
+      eq('bottom bar drawn', [...document.querySelectorAll('#tabs a')].map(x => x.dataset.view), ['home', 'list', 'mood', 'budget', 'settings']);
       document.querySelector('[data-act="chart-days"][data-days="30"]').click();
       eq('chart range switch', Boolean(await until(() => document.querySelector('.chip-seg .on')?.dataset.days === '30' && document.querySelector('#daily-wrap svg'))), true);
       eq('chart has 30 days', S.daily && S.daily.buckets.length, 30);

@@ -9,7 +9,7 @@ const S = {
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const VIEWS = ['home', 'list', 'budget', 'settings'];
+const VIEWS = ['home', 'list', 'mood', 'budget', 'settings'];
 
 // ---------- data helpers ----------
 
@@ -28,6 +28,19 @@ function budgetTotal(b) {
   if (b.total != null) return b.total;
   const s = Object.values(b.cats || {}).reduce((sum, v) => sum + (v || 0), 0);
   return s > 0 ? s : null;
+}
+
+// Income, spending and what is left of a cycle, as the home card counts them:
+// left = budget + income - spent (null when no budget is set)
+async function cycleTotals(c) {
+  const [txs, b] = await Promise.all([DB.range(c.start, c.end), getBudget(c.key)]);
+  let spent = 0, income = 0;
+  for (const t of txs) {
+    if (t.type === 'income') income += t.amount;
+    else spent += t.amount;
+  }
+  const budget = budgetTotal(b);
+  return { txs, spent, income, budget, left: budget == null ? null : budget + income - spent };
 }
 
 function txLabel(t) {
@@ -57,6 +70,7 @@ function isCurrentCycle(c) {
 const TABS = [
   ['home', 'home', 'หน้าหลัก'],
   ['list', 'list', 'รายการ'],
+  ['mood', 'smile', 'อารมณ์'],
   ['budget', 'target', 'งบ'],
   ['settings', 'sliders', 'ตั้งค่า'],
 ];
@@ -90,14 +104,17 @@ async function render() {
   const token = ++S.renderToken;
   renderHeader();
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.view === S.view));
-  $('#fab').hidden = S.view === 'settings';
-  const html = await ({ home: viewHome, list: viewList, budget: viewBudget, settings: viewSettings })[S.view]();
+  $('#fab').hidden = S.view === 'settings' || S.view === 'mood';
+  const html = await ({ home: viewHome, list: viewList, mood: viewMood, budget: viewBudget, settings: viewSettings })[S.view]();
   if (token !== S.renderToken) return; // a newer render started meanwhile
   $('#view').innerHTML = html;
   afterRender();
 }
 
 function afterRender() {
+  const stage = $('#mood-stage');
+  if (stage) Mood.mount(stage, S.mood);
+  else if (typeof Mood !== 'undefined') Mood.unmount();
   const chart = $('#daily-wrap');
   if (chart && S.daily) Charts.bindDaily(chart, S.daily.buckets, S.daily.geom);
   const search = $('#search');
@@ -119,15 +136,8 @@ function chartDays() {
 async function viewHome() {
   const c = S.cycle;
   const now = Date.now();
-  const [txs, b, txCount] = await Promise.all([DB.range(c.start, c.end), getBudget(c.key), DB.count('transactions')]);
+  const [{ txs, spent, income, budget }, txCount] = await Promise.all([cycleTotals(c), DB.count('transactions')]);
 
-  let spent = 0, income = 0;
-  for (const t of txs) {
-    if (t.type === 'income') income += t.amount;
-    else spent += t.amount;
-  }
-
-  const budget = budgetTotal(b);
   const daysTotal = Math.round((c.end - c.start) / DAY);
   const phase = now < c.start ? 'future' : now >= c.end ? 'past' : 'now';
   const daysLeft = phase === 'past' ? 0 : phase === 'future' ? daysTotal : Math.ceil((c.end - now) / DAY);
@@ -246,6 +256,68 @@ function backupBanner(txCount) {
   const days = last ? Math.floor((Date.now() - last) / DAY) : null;
   if (days != null && days < 30) return '';
   return banner('megaphone', `<b>${days == null ? 'ยังไม่เคยสำรองข้อมูล' : `ไม่ได้สำรองข้อมูลมา ${days} วัน`}</b> — ข้อมูลอยู่ในเครื่องนี้เท่านั้น แตะเพื่อสำรอง`, 'href="#settings"');
+}
+
+// ---------- mood (the 3D man in js/mood.js) ----------
+
+// By the money left this cycle, in baht: the first row whose min it reaches
+const MOODS = [
+  { key: 'ecstatic', min: 10000, emoji: '🤩', text: 'รวยแล้วโว้ย!! ใช้ได้สบายเลย' },
+  { key: 'happy', min: 6000, emoji: '😄', text: 'ยังสบาย ๆ อยู่นะ' },
+  { key: 'neutral', min: 3000, emoji: '🙂', text: 'โอเค แต่ต้องคุมหน่อยแล้ว' },
+  { key: 'sad', min: 1000, emoji: '😟', text: 'เริ่มตึงแล้ว... ประหยัดหน่อย' },
+  { key: 'miserable', min: -Infinity, emoji: '😭', text: 'จะหมดตัวแล้ว ฮือออ' },
+];
+const MOOD_RANGES = { ecstatic: '10,000 ขึ้นไป', happy: '6,000–9,999', neutral: '3,000–5,999', sad: '1,000–2,999', miserable: 'ต่ำกว่า 1,000' };
+
+function moodFor(left) {
+  return MOODS.find(m => left / 100 >= m.min);
+}
+
+async function viewMood() {
+  const { spent, income, budget, left } = await cycleTotals(S.cycle);
+  const actual = left == null ? MOODS[2] : moodFor(left);
+  if (S.moodPreview && S.moodPreview.cycle !== S.cycle.key) S.moodPreview = null;
+  const m = S.moodPreview ? MOODS.find(x => x.key === S.moodPreview.key) : actual;
+  const label = left == null ? 'ยังไม่ตั้งงบ' : left < 0 ? 'เกินงบไปแล้ว' : 'ใช้ได้อีก';
+  const amount = left == null ? U.baht(spent) : U.baht(Math.abs(left));
+  S.mood = { mood: m.key, emoji: m.emoji, label, amount };
+  S.moodActual = actual.key;
+
+  const sub = left == null
+    ? `ใช้ไปแล้ว ${U.baht(spent)} · <a href="#budget">ตั้งงบ</a> เพื่อให้เขารู้ว่าเหลือเท่าไร`
+    : `งบ ${U.baht(budget)}${income ? ` + รายรับ ${U.baht(income)}` : ''} − ใช้ไป ${U.baht(spent)}`;
+  return `<section class="mood-card">
+      <div id="mood-stage" class="mood-stage">
+        <div class="mood-bubble" id="mood-bubble">${m.emoji} ${m.text}</div>
+        <div class="mood-loading muted small">กำลังโหลดตัวละคร…</div>
+      </div>
+      <div class="mood-balance">
+        <div class="mood-balance-label">${label}</div>
+        <div class="mood-balance-num ${left != null && left < 0 ? 'over' : ''}">${amount}</div>
+        <div class="mood-balance-sub">${sub}</div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>${Icon('smile', 'h-ico')} ลองดูท่าอื่น</h2></div>
+      <p class="muted small">ตอนนี้ท่าทางตามยอดจริงคือ ${actual.emoji} (${MOOD_RANGES[actual.key]} บาท) แตะเพื่อดูท่าอื่นได้ ลากที่ตัวละครเพื่อหมุนดู</p>
+      <div class="mood-chips" role="group" aria-label="ท่าทาง">${MOODS.map(x =>
+        `<button type="button" data-act="mood-preview" data-mood="${x.key}" class="${x.key === m.key ? 'on' : ''}" aria-pressed="${x.key === m.key}"><span>${x.emoji}</span><small>${MOOD_RANGES[x.key]}</small></button>`).join('')}</div>
+    </section>`;
+}
+
+// Preview another mood without reloading the scene
+function previewMood(key) {
+  S.moodPreview = key === S.moodActual ? null : { key, cycle: S.cycle.key };
+  const m = MOODS.find(x => x.key === key);
+  S.mood = { ...S.mood, mood: m.key, emoji: m.emoji };
+  Mood.set(S.mood);
+  const bubble = $('#mood-bubble');
+  if (bubble) bubble.textContent = `${m.emoji} ${m.text}`;
+  document.querySelectorAll('[data-act="mood-preview"]').forEach(b => {
+    b.classList.toggle('on', b.dataset.mood === key);
+    b.setAttribute('aria-pressed', String(b.dataset.mood === key));
+  });
 }
 
 // ---------- list ----------
@@ -372,7 +444,7 @@ async function viewSettings() {
     <p class="muted small mt-16">ลบทุกอย่าง รวมการตั้งค่าสลิปและรหัสเชื่อมต่อ (ต้องกรอกใหม่)</p>
     <button class="btn danger block" data-act="wipe">ลบข้อมูลทั้งหมด</button>
   </section>
-  <p class="muted small center">เวอร์ชัน 1.9</p>`;
+  <p class="muted small center">เวอร์ชัน 2.0</p>`;
 }
 
 async function saveCycleSettings(form) {
@@ -593,6 +665,7 @@ function bindGlobal() {
       add: () => openTxSheet(null),
       'edit-tx': () => openTxSheet(id),
       'close-sheet': closeSheet,
+      'mood-preview': () => previewMood(el.dataset.mood),
       'chart-days': () => { localStorage.setItem('chartDays', el.dataset.days); render(); },
       export: () => exportBackup().catch(err => toast(`สำรองไม่สำเร็จ: ${err.message}`)),
       import: () => $('#import-file').click(),
@@ -633,7 +706,8 @@ function bindGlobal() {
   let sx = 0, sy = 0, tracking = false;
   const main = $('#view');
   main.addEventListener('touchstart', e => {
-    tracking = S.view !== 'settings' && !e.target.closest('input, select, textarea, svg');
+    // Not on the 3D man: dragging there turns him around
+    tracking = S.view !== 'settings' && !e.target.closest('input, select, textarea, svg, canvas, .mood-chips');
     sx = e.touches[0].clientX;
     sy = e.touches[0].clientY;
   }, { passive: true });
