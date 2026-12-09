@@ -286,12 +286,13 @@ async function characterCard() {
       <button class="btn block" data-act="char-pick">เลือกไฟล์ .glb</button>${input}
     </section>`;
   }
-  const options = sel => `<option value="-1" ${sel < 0 ? 'selected' : ''}>ยืนนิ่ง</option>` + m.clips.map((c, i) =>
+  const options = sel => (m.posable ? `<option value="${Mood.POSE}" ${sel === Mood.POSE ? 'selected' : ''}>ท่าที่แอปทำให้</option>` : '')
+    + `<option value="-1" ${sel === -1 ? 'selected' : ''}>ยืนนิ่ง</option>` + m.clips.map((c, i) =>
     `<option value="${i}" ${i === sel ? 'selected' : ''}>ท่า ${i + 1} · ${U.esc(c.name || 'ไม่มีชื่อ')} (${c.duration.toFixed(1)} วิ)</option>`).join('');
   return `<section class="card" id="char-card">${head}
     <p class="small">ใช้โมเดล <b>${U.esc(m.name)}</b> (${(m.size / 1048576).toFixed(1)} MB) เก็บไว้ในเครื่องนี้เท่านั้น</p>
-    ${m.clips.length
-      ? `<p class="muted small">เลือกท่าที่จะเล่นตามเงินที่เหลือ</p>
+    ${m.clips.length || m.posable
+      ? `<p class="muted small">เลือกท่าที่จะเล่นตามเงินที่เหลือ${m.posable ? ' "ท่าที่แอปทำให้" คือท่าดีใจ/เศร้าที่แอปขยับโครงกระดูกให้เอง' : ''}</p>
         ${MOODS.map(x => `<label class="field"><span>${MOOD_NAMES[x.key]}</span><select data-char-mood="${x.key}">${options(m.map[x.key])}</select></label>`).join('')}`
       : '<p class="muted small">ไฟล์นี้ไม่มีท่าทางมาด้วย ตัวละครจะยืนนิ่ง</p>'}
     <div class="btn-row">

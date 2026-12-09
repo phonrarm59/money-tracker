@@ -1,6 +1,6 @@
 // Offline support: serve the app from cache, refresh the cache in the background.
 // Bump VERSION whenever app files change so phones pick up the new version.
-const VERSION = 'v16';
+const VERSION = 'v17';
 const CACHE = `money-${VERSION}`;
 const ASSETS = [
   './',

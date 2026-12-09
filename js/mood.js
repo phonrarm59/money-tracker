@@ -17,7 +17,7 @@ const Mood = (() => {
   // Test pages set MONEY_DB_NAME, so their model database is separate too
   const MODEL_DB = (window.MONEY_DB_NAME || 'money-db') + '-character';
   const MOOD_KEYS = ['ecstatic', 'happy', 'neutral', 'sad', 'miserable'];
-  const FIG_HEIGHT = 2.4; // a model is scaled to about the built-in man's height
+  const FIG_HEIGHT = 2.7; // a model (hair included) is scaled to about the built-in man's size
   let T = null;
   let loading = null;
   let ctx = null; // everything three.js, built once
@@ -375,7 +375,8 @@ const Mood = (() => {
     c.rig.rotation.y = c.spin + Math.sin(t * 0.4) * 0.18;
     if (c.fig) {
       playFor(state.mood);
-      c.fig.mixer.update(dt);
+      if (c.fig.index === POSE) poseFigure(c.fig, state.mood, t, dt);
+      else c.fig.mixer.update(dt);
     } else {
       apply(pose(state.mood, t), dt);
     }
@@ -452,14 +453,16 @@ const Mood = (() => {
     gltf.scene.traverse(o => { if (o.isMesh) meshes++; });
     if (!meshes) throw new Error('ไฟล์นี้ไม่มีตัวโมเดล');
     const clips = gltf.animations.map(a => ({ name: a.name || '', duration: a.duration }));
-    const info = { name: file.name || 'model.glb', size: data.byteLength, savedAt: Date.now(), clips, map: guessMap(clips) };
+    const rig = findRig(gltf.scene);
+    const map = rig ? Object.fromEntries(MOOD_KEYS.map(k => [k, POSE])) : guessMap(clips);
+    const info = { name: file.name || 'model.glb', size: data.byteLength, savedAt: Date.now(), clips, map, posable: Boolean(rig) };
     try {
       await modelTx('readwrite', s => { s.put(data, 'data'); return s.put(info, 'info'); });
     } catch (err) {
       throw new Error(err && err.name === 'QuotaExceededError' ? 'พื้นที่ในเครื่องไม่พอเก็บไฟล์นี้' : `บันทึกโมเดลไม่ได้: ${err && err.message}`);
     }
     meta = info;
-    parsed = Promise.resolve({ savedAt: info.savedAt, gltf });
+    parsed = Promise.resolve({ savedAt: info.savedAt, gltf, rig });
     parsed.savedAt = info.savedAt;
     if (ctx && stage) showFigure(await parsed);
     return info;
@@ -525,6 +528,14 @@ const Mood = (() => {
     const holder = new T.Group();
     holder.add(model);
     c.rig.add(holder);
+    // Its skeleton, at rest, before anything moves it (once per file)
+    if (loaded.rig === undefined) loaded.rig = findRig(model);
+    if (meta && meta.posable === undefined) {
+      // Saved before the app had its own poses: use them if the skeleton is known
+      meta.posable = Boolean(loaded.rig);
+      if (meta.posable) meta.map = Object.fromEntries(MOOD_KEYS.map(k => [k, POSE]));
+      modelTx('readwrite', st => st.put(meta, 'info')).catch(() => {});
+    }
     const mixer = new T.AnimationMixer(model);
     // Measure it in its idle pose (or as it comes), then scale it to his height with its feet on the ground
     model.position.set(0, 0, 0);
@@ -545,15 +556,196 @@ const Mood = (() => {
     holder.add(c.cloud);
     c.cloud.position.set(0, FIG_HEIGHT + 0.45, 0);
     c.cloud.scale.setScalar(1.3);
-    c.fig = { src: loaded, holder, mixer, clips, action: null, index: null };
+    c.fig = { src: loaded, holder, model, mixer, clips, rig: loaded.rig, action: null, index: null, cur: null };
+  }
+
+  // ---------- the app's own poses for a model with a known skeleton ----------
+  // Each bone is turned so it points where the pose says, in the model's own axes (x: its left,
+  // y: up, z: forward), whatever way the bone itself is set up. Then the hips move so the lowest of
+  // knees and feet is back on the ground.
+
+  const RIGS = [
+    { // fighting-game style names
+      hips: 'WAIST', spine: ['SPINE1', 'SPINE2', 'SPINE3'], neck: 'NECK', head: 'HEAD',
+      clav: ['CLAVICLE_L', 'CLAVICLE_R'], arm: [['SHOULDER_L', 'ELBOW_L', 'WRIST_L'], ['SHOULDER_R', 'ELBOW_R', 'WRIST_R']],
+      leg: [['THIGH_L', 'CLANK_L', 'TOE1_L', 'TOE2_L'], ['THIGH_R', 'CLANK_R', 'TOE1_R', 'TOE2_R']],
+    },
+    { // Mixamo
+      hips: 'mixamorigHips', spine: ['mixamorigSpine', 'mixamorigSpine1', 'mixamorigSpine2'], neck: 'mixamorigNeck', head: 'mixamorigHead',
+      clav: ['mixamorigLeftShoulder', 'mixamorigRightShoulder'],
+      arm: [['mixamorigLeftArm', 'mixamorigLeftForeArm', 'mixamorigLeftHand'], ['mixamorigRightArm', 'mixamorigRightForeArm', 'mixamorigRightHand']],
+      leg: [['mixamorigLeftUpLeg', 'mixamorigLeftLeg', 'mixamorigLeftFoot', 'mixamorigLeftToeBase'], ['mixamorigRightUpLeg', 'mixamorigRightLeg', 'mixamorigRightFoot', 'mixamorigRightToeBase']],
+    },
+  ];
+  const POSE = -2; // in meta.map: the app's own pose instead of one of the file's animations
+
+  // Finds the bones of one of RIGS in the model and remembers its rest pose; null if none fits
+  function findRig(model) {
+    model.updateMatrixWorld(true);
+    for (const names of RIGS) {
+      const get = n => model.getObjectByName(n);
+      const all = [names.hips, ...names.spine, names.neck, names.head, ...names.clav, ...names.arm.flat(), ...names.leg.flat()];
+      if (!all.every(get)) continue;
+      const rig = {
+        hips: get(names.hips), spine: names.spine.map(get), neck: get(names.neck), head: get(names.head),
+        clav: names.clav.map(get), arm: names.arm.map(a => a.map(get)), leg: names.leg.map(l => l.map(get)), fingers: [[], []],
+      };
+      const local = o => model.worldToLocal(o.getWorldPosition(new T.Vector3()));
+      // Which side is its left (+x for a model facing +z)
+      rig.side = Math.sign(local(rig.arm[0][0]).x) || 1;
+      // Fingers: every bone under each hand, curled about the axis across the finger and the palm (palm down at rest)
+      rig.arm.forEach((a, s) => a[2].traverse(o => {
+        if (o === a[2] || !o.isBone || /EFFECT|TWIST|END/i.test(o.name)) return;
+        const kid = o.children.find(k => k.isBone);
+        const from = (kid ? o : o.parent);
+        const dir = local(kid || o).sub(local(from)).normalize();
+        if (!dir.lengthSq()) return;
+        const axis = dir.cross(new T.Vector3(0, -1, 0)).normalize(); // in the model's axes
+        const toBone = o.getWorldQuaternion(new T.Quaternion()).invert().multiply(model.getWorldQuaternion(new T.Quaternion()));
+        rig.fingers[s].push({ bone: o, axis: axis.applyQuaternion(toBone), thumb: /THUMB/i.test(o.name) });
+      }));
+      const touched = [rig.hips, ...rig.spine, rig.neck, rig.head, ...rig.clav, ...rig.arm.flat(), ...rig.leg.flat(), ...rig.fingers.flat().map(f => f.bone)];
+      rig.rest = touched.map(b => [b, b.quaternion.clone(), b.position.clone()]);
+      rig.lowest = Math.min(...rig.leg.flatMap(l => l.slice(1)).map(b => local(b).y));
+      rig.hipH = local(rig.hips).y - rig.lowest;
+      return rig;
+    }
+    return null;
+  }
+
+  function restRig(rig) {
+    for (const [b, q, p] of rig.rest) { b.quaternion.copy(q); b.position.copy(p); }
+  }
+
+  const tmp = { v1: null, v2: null, v3: null, q1: null, q2: null, q3: null, mq: null };
+  // Turns bone b by D (in world space), keeping its parent where it is: local = parent⁻¹ · D · world
+  function turnWorld(b, D) {
+    const W = b.getWorldQuaternion(tmp.q2);
+    const P = b.parent.getWorldQuaternion(tmp.q3);
+    b.quaternion.copy(P.invert().multiply(D.multiply(W)));
+  }
+  function turn(b, axis, angle) {
+    if (!angle) return;
+    turnWorld(b, tmp.q1.setFromAxisAngle(tmp.v3.copy(axis).applyQuaternion(tmp.mq), angle));
+  }
+  // Points the bone from b to its child c along dir ([x, y, z] in the model's axes)
+  function aim(b, c, dir) {
+    const from = b.getWorldPosition(tmp.v1);
+    const cur = c.getWorldPosition(tmp.v2).sub(from).normalize();
+    const want = tmp.v3.fromArray(dir).normalize().applyQuaternion(tmp.mq);
+    turnWorld(b, tmp.q1.setFromUnitVectors(cur, want));
+  }
+
+  // Target pose for a mood at time t; [x, y, z] directions are for its left side (x is mirrored for the right)
+  function figPose(mood, t) {
+    const breathe = Math.sin(t * 2) * 0.015;
+    const p = {
+      hop: 0, bend: 0.02 + breathe, neckX: 0, neckZ: Math.sin(t * 0.7) * 0.04, clavF: 0, clavD: 0,
+      upL: [0.22, -1, 0.03], foreL: [0.12, -1, 0.12], upR: [0.22, -1, 0.03], foreR: [0.12, -1, 0.12], curlL: 0.5, curlR: 0.5,
+      thighL: [0.06, -1, 0], shinL: [0.03, -1, -0.02], footL: [0, -0.53, 0.85],
+      thighR: [0.06, -1, 0], shinR: [0.03, -1, -0.02], footR: [0, -0.53, 0.85],
+    };
+    switch (mood) {
+      case 'ecstatic': { // jumping with both fists in the air
+        const hop = Math.abs(Math.sin(t * 5));
+        const wave = Math.sin(t * 10) * 0.15;
+        Object.assign(p, {
+          hop: hop * 0.22, bend: -0.12, neckX: -0.25, neckZ: Math.sin(t * 5) * 0.1,
+          upL: [0.5, 0.85, 0.15], foreL: [0.35 + wave, 0.95, 0.1], upR: [0.5, 0.85, 0.15], foreR: [0.35 - wave, 0.95, 0.1], curlL: 1.5, curlR: 1.5,
+          thighL: [0.15, -0.9, 0.35 * hop], shinL: [0.1, -1, -0.35 * hop], thighR: [0.15, -0.9, 0.35 * hop], shinR: [0.1, -1, -0.35 * hop],
+        });
+        break;
+      }
+      case 'happy': { // "yes!": the right fist pumps down
+        const pump = Math.max(0, Math.sin(t * 3.2));
+        Object.assign(p, {
+          hop: Math.abs(Math.sin(t * 3.2)) * 0.03, neckX: -0.1 + pump * 0.12, bend: -0.03 + pump * 0.06,
+          upR: [0.45, -0.75, 0.5], foreR: [0.1, 0.95 - pump * 0.5, 0.35 + pump * 0.6], curlR: 1.5, curlL: 0.6,
+        });
+        break;
+      }
+      case 'sad': // head hanging, shoulders hunched
+        Object.assign(p, {
+          bend: 0.3 + breathe, neckX: 0.55, neckZ: Math.sin(t * 0.8) * 0.08, clavF: 0.25, clavD: 0.15,
+          upL: [0.08, -1, 0.2], foreL: [0.02, -1, 0.3], upR: [0.08, -1, 0.2], foreR: [0.02, -1, 0.3], curlL: 0.3, curlR: 0.3,
+        });
+        break;
+      case 'miserable': // on his knees, sobbing
+        Object.assign(p, {
+          bend: 0.45 + Math.sin(t * 6) * 0.03, neckX: 0.5, neckZ: Math.sin(t * 1.3) * 0.08, clavF: 0.3, clavD: 0.2,
+          upL: [0.15, -1, 0.35], foreL: [0.05, -0.55, 0.85], upR: [0.15, -1, 0.35], foreR: [0.05, -0.55, 0.85], curlL: 0.4, curlR: 0.4,
+          thighL: [0.12, -1, 0.15], shinL: [0.04, -0.12, -1], footL: [0, -0.15, -1],
+          thighR: [0.12, -1, 0.15], shinR: [0.04, -0.12, -1], footR: [0, -0.15, -1],
+        });
+        break;
+    }
+    return p;
+  }
+
+  function lerpPose(cur, p, k) {
+    for (const key of Object.keys(p)) {
+      if (Array.isArray(p[key])) cur[key] = cur[key].map((v, i) => v + (p[key][i] - v) * k);
+      else cur[key] += (p[key] - cur[key]) * k;
+    }
+  }
+
+  function poseFigure(f, mood, t, dt) {
+    const target = figPose(mood, t);
+    if (!f.cur) f.cur = JSON.parse(JSON.stringify(target));
+    lerpPose(f.cur, target, Math.min(1, dt * 6));
+    const q = f.cur, r = f.rig, model = f.model;
+    if (!tmp.v1) for (const k of Object.keys(tmp)) tmp[k] = k[0] === 'v' ? new T.Vector3() : new T.Quaternion();
+    restRig(r);
+    model.updateMatrixWorld(true);
+    tmp.mq = model.getWorldQuaternion(tmp.mq);
+    const X = new T.Vector3(1, 0, 0), Y = new T.Vector3(0, 1, 0), Z = new T.Vector3(0, 0, 1);
+    const side = (d, s) => [d[0] * r.side * (s ? -1 : 1), d[1], d[2]];
+    r.spine.forEach(b => turn(b, X, q.bend / r.spine.length));
+    turn(r.neck, X, q.neckX);
+    turn(r.head, Z, q.neckZ);
+    r.clav.forEach((b, s) => {
+      const m = (s ? -1 : 1) * r.side;
+      turn(b, Y, -q.clavF * m);
+      turn(b, Z, -q.clavD * m);
+    });
+    r.arm.forEach(([up, fore, hand], s) => {
+      aim(up, fore, side(s ? q.upR : q.upL, s));
+      aim(fore, hand, side(s ? q.foreR : q.foreL, s));
+    });
+    r.fingers.forEach((list, s) => {
+      const curl = s ? q.curlR : q.curlL;
+      for (const fg of list) fg.bone.quaternion.multiply(tmp.q1.setFromAxisAngle(fg.axis, curl * (fg.thumb ? 0.4 : 1)));
+    });
+    r.leg.forEach(([thigh, knee, ankle, toe], s) => {
+      aim(thigh, knee, side(s ? q.thighR : q.thighL, s));
+      aim(knee, ankle, side(s ? q.shinR : q.shinL, s));
+      aim(ankle, toe, side(s ? q.footR : q.footL, s));
+    });
+    // Back on the ground (kneeling lowers the hips), then the hop
+    const local = b => model.worldToLocal(b.getWorldPosition(tmp.v1)).y;
+    const lowest = Math.min(...r.leg.flatMap(l => l.slice(1)).map(local));
+    const hips = model.worldToLocal(r.hips.getWorldPosition(tmp.v2));
+    hips.y += r.lowest - lowest + q.hop * r.hipH;
+    r.hips.position.copy(r.hips.parent.worldToLocal(model.localToWorld(hips)));
+    // The rain cloud follows the head (lower when kneeling)
+    const head = f.holder.worldToLocal(r.head.getWorldPosition(tmp.v1));
+    ctx.cloud.position.set(head.x, head.y + 0.95, head.z);
   }
 
   // Cross-fades to the animation chosen for this mood
   function playFor(mood) {
     const f = ctx.fig;
-    const index = meta && meta.map && Number.isInteger(meta.map[mood]) ? meta.map[mood] : -1;
+    let index = meta && meta.map && Number.isInteger(meta.map[mood]) ? meta.map[mood] : -1;
+    if (index === POSE && !f.rig) index = -1;
     if (f.index === index) return;
+    const wasPosing = f.index === POSE;
     f.index = index;
+    if (index === POSE) {
+      f.mixer.stopAllAction();
+      f.action = null;
+      return;
+    }
+    if (wasPosing) restRig(f.rig); // the file's animations start from the rest pose
     const next = f.clips[index] ? f.mixer.clipAction(f.clips[index]) : null;
     if (next) next.reset().setLoop(T.LoopRepeat, Infinity).fadeIn(0.35).play();
     if (f.action && f.action !== next) f.action.fadeOut(0.35);
@@ -617,6 +809,7 @@ const Mood = (() => {
   // What is on screen, for the test pages
   function figure() {
     if (!ctx || !ctx.fig) return { own: false, clip: null };
+    if (ctx.fig.index === POSE) return { own: true, clip: 'app-pose' };
     return { own: true, clip: ctx.fig.action ? ctx.fig.action.getClip().name : null };
   }
 
@@ -629,5 +822,5 @@ const Mood = (() => {
     stage = null;
   }
 
-  return { mount, set, unmount, modelInfo, saveModel, setClip, clearModel, figure };
+  return { mount, set, unmount, modelInfo, saveModel, setClip, clearModel, figure, POSE };
 })();
