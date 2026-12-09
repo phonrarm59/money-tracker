@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cloud backup test</title>
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <!-- Runs the real app on a throwaway database against the real worker code (worker/slip-bot.js) with a fake KV.
+       Covers: automatic upload, a new phone restoring its data, and a foreign device not overwriting the backup.
+       Nothing leaves this page. -->
+  <header id="top"></header>
+  <main id="view"></main>
+  <button id="fab" data-act="add" aria-label="เพิ่มรายการ">+</button>
+  <nav id="tabs"></nav>
+  <div id="sheet-root" hidden></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <pre id="out">running</pre>
+  <!-- Only for headless runs with a server that answers /__hold slowly: keeps the load event waiting. A 404 here is harmless. -->
+  <img src="/__hold?ms=6000" alt="" hidden>
+
+  <script>
+    window.MONEY_DB_NAME = 'money-cloud-test-' + Date.now();
+    // The cloud bookkeeping lives in localStorage, shared with the real app on this origin: set it aside
+    const CLOUD_KEYS = ['cloudBackupAt', 'cloudDirty', 'cloudLinked', 'cloudDevice', 'cloudOther'];
+    window.savedLS = Object.fromEntries(CLOUD_KEYS.map(k => [k, localStorage.getItem(k)]));
+    CLOUD_KEYS.forEach(k => localStorage.removeItem(k));
+
+    // Cloudflare-only API used by the worker
+    crypto.subtle.timingSafeEqual = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+    const kv = new Map();
+    window.kv = kv;
+    const env = {
+      SYNC_KEY: 'k',
+      SLIPS: {
+        async get(k) { return kv.has(k) ? kv.get(k) : null; },
+        async put(k, v) { kv.set(k, v); },
+        async delete(k) { kv.delete(k); },
+        async list({ prefix }) { return { keys: [...kv.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })), list_complete: true }; },
+      },
+    };
+    const workerP = import('../worker/slip-bot.js');
+    window.fetch = async (url, init = {}) => {
+      if (!String(url).startsWith('https://bot.test/')) throw new Error('unexpected ' + url);
+      const { default: worker } = await workerP;
+      return worker.fetch(new Request(url, init), env, { waitUntil() {} });
+    };
+    window.beforeBoot = async () => {
+      await DB.ensureSeed();
+      await DB.setSetting('lineUrl', 'https://bot.test');
+      await DB.setSetting('lineKey', 'k');
+      await DB.put('transactions', { id: 1, type: 'expense', amount: 6000, date: Date.now() - 3600000, note: 'ข้าว', createdAt: 1, updatedAt: 1 });
+      await DB.put('transactions', { id: 2, type: 'income', amount: 500000, date: Date.now() - 7200000, note: 'เงินเดือน', createdAt: 1, updatedAt: 1 });
+    };
+  </script>
+  <script src="../js/util.js"></script>
+  <script src="../js/icons.js"></script>
+  <script src="../js/db.js"></script>
+  <script src="../js/cycle.js"></script>
+  <script src="../js/charts.js"></script>
+  <script src="../js/line.js"></script>
+  <script src="../js/cloud.js"></script>
+  <script src="../js/app.js"></script>
+  <!-- A module with top-level await holds back the load event until the checks finish -->
+  <script type="module">
+    const results = [];
+    let fails = 0;
+    function eq(name, got, want) {
+      const ok = JSON.stringify(got) === JSON.stringify(want);
+      if (!ok) fails++;
+      results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`}`);
+      document.getElementById('out').textContent = 'running\n' + results.join('\n');
+    }
+    // Yields with MessageChannel because headless browsers may pause setTimeout timers
+    const tick = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
+    const until = async (fn, ms = 4000) => { const t = Date.now(); while (!(await fn()) && Date.now() - t < ms) await tick(); return fn(); };
+    const errors = [];
+    window.addEventListener('error', e => errors.push(e.message));
+    window.addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
+    const meta = () => JSON.parse(kv.get('backup:meta') || 'null');
+    const asked = [];
+    window.confirm = msg => { asked.push(msg); return true; };
+
+    try {
+      await until(() => document.querySelector('.stat-value'));
+
+      // ---------- this phone uploads ----------
+      eq('first upload', await Cloud.backup({ quiet: true }), 'saved');
+      const phoneA = Cloud.deviceId();
+      eq('server has both entries from this phone', [meta().latest.count, meta().latest.device], [2, phoneA]);
+      eq('not dirty after upload', Cloud.isDirty(), false);
+      await DB.put('transactions', { id: 3, type: 'expense', amount: 4500, date: Date.now(), note: 'กาแฟ', createdAt: 1, updatedAt: 1 });
+      eq('a change marks dirty', Cloud.isDirty(), true);
+      await Cloud.backup({ quiet: true });
+      eq('change uploaded', [meta().latest.count, meta().snaps.length, Cloud.isDirty()], [3, 0, false]);
+
+      location.hash = '#settings';
+      eq('cloud card shows last backup', await until(() => /สำรองล่าสุด/.test(document.querySelector('#view').textContent)), true);
+      eq('auto box ticked', document.querySelector('#cloud-auto').checked, true);
+      document.querySelector('#cloud-auto').click();
+      eq('auto can be turned off', await until(async () => (await DB.getSettings()).cloudAuto === false), true);
+      await DB.put('transactions', { id: 4, type: 'expense', amount: 100, date: Date.now(), note: 'x', createdAt: 1, updatedAt: 1 });
+      eq('auto off: quiet upload skipped', [await Cloud.backup({ quiet: true }), meta().latest.count], ['skipped', 3]);
+      document.querySelector('#cloud-auto').click();
+      await until(async () => (await DB.getSettings()).cloudAuto === true);
+      await DB.del('transactions', 4);
+      await Cloud.backup({ quiet: true });
+
+      // ---------- a new phone: empty database, fresh device id, same server address and key ----------
+      ['cloudBackupAt', 'cloudDirty', 'cloudLinked', 'cloudDevice', 'cloudOther'].forEach(k => localStorage.removeItem(k));
+      await DB.wipe();
+      await DB.ensureSeed();
+      await reloadSettings();
+      eq('fresh phone: nothing uploaded on its own', [await Cloud.backup({ quiet: true }), meta().latest.device], ['skipped', phoneA]);
+      location.hash = '#home';
+      await until(() => location.hash === '#home');
+      location.hash = '#settings';
+      const form = await until(() => document.querySelector('#line-form'));
+      form.lineUrl.value = 'https://bot.test';
+      form.lineKey.value = 'k';
+      form.querySelector('button[type="submit"]').click();
+      eq('offered to restore', await until(() => asked.some(m => m.includes('พบข้อมูลสำรองบนคลาวด์ 3 รายการ'))), true);
+      eq('restored on new phone', await until(async () => (await DB.count('transactions')) === 3), true);
+      const restored = await DB.getSettings();
+      eq('address and key kept after restore', [restored.lineUrl, restored.lineKey], ['https://bot.test', 'k']);
+      eq('back on home', await until(() => location.hash === '#home'), true);
+      const phoneB = Cloud.deviceId();
+      eq('new device id', phoneB !== phoneA, true);
+      await Cloud.backup({ quiet: true });
+      eq('new phone took over; old copy kept', [meta().latest.device, meta().snaps.map(s => s.device)], [phoneB, [phoneA]]);
+
+      // ---------- a phone that is not linked must not overwrite another device's backup ----------
+      localStorage.removeItem('cloudLinked');
+      localStorage.setItem('cloudDevice', 'phone-c');
+      await DB.put('transactions', { id: 5, type: 'expense', amount: 100, date: Date.now(), note: 'y', createdAt: 1, updatedAt: 1 });
+      eq('foreign server copy: not overwritten', [await Cloud.backup({ quiet: true }), meta().latest.device, meta().latest.count], ['other', phoneB, 3]);
+      location.hash = '#settings';
+      location.hash = '#home';
+      eq('home shows restore banner', Boolean(await until(() => document.querySelector('[data-act="cloud-restore"].banner'))), true);
+      document.querySelector('[data-act="cloud-restore"].banner').click();
+      const sheet = await until(() => document.querySelector('.sheet [data-copy]') && document.querySelector('.sheet'));
+      eq('restore sheet lists latest + older copy', [...sheet.querySelectorAll('[data-copy] .tx-cat')].map(e => e.textContent), ['ฉบับล่าสุด', 'ฉบับย้อนหลัง']);
+      sheet.querySelector('[data-copy="1"]').click();
+      eq('older copy restored', await until(async () => (await DB.count('transactions')) === 3 && !(await DB.get('transactions', 5))), true);
+      eq('banner gone after restore', await until(() => !document.querySelector('[data-act="cloud-restore"].banner')), true);
+      eq('linked after restore', localStorage.getItem('cloudLinked'), '1');
+
+      // Manual "back up now" over a foreign copy asks first, and the server keeps the old copy
+      localStorage.removeItem('cloudLinked');
+      localStorage.setItem('cloudDevice', 'phone-d');
+      localStorage.setItem('cloudOther', JSON.stringify(meta().latest));
+      asked.length = 0;
+      await cloudBackupNow();
+      eq('asked before overwriting', asked.length === 1 && asked[0].includes('มาจากเครื่องอื่น'), true);
+      eq('manual overwrite done', meta().latest.device, 'phone-d');
+      eq('no JS errors', errors, []);
+    } catch (e) {
+      eq('crash', e.stack, null);
+    }
+
+    indexedDB.deleteDatabase(window.MONEY_DB_NAME);
+    for (const [k, v] of Object.entries(window.savedLS)) v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+    document.getElementById('out').textContent = `${fails === 0 ? 'ALL PASS' : `${fails} FAILED`} (${results.length} tests)\n` + results.join('\n');
+  </script>
+</body>
+</html>

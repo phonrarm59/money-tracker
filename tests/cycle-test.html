@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="th">
+<head><meta charset="utf-8"><title>tests</title></head>
+<body>
+<pre id="out">running</pre>
+<script src="../js/util.js"></script>
+<script src="../js/cycle.js"></script>
+<script src="../js/charts.js"></script>
+<script>
+const results = [];
+let fails = 0;
+function eq(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) fails++;
+  results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`}`);
+}
+const t = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
+const fmt = ms => { const d = new Date(ms); return `${d.getFullYear()}-${U.pad(d.getMonth() + 1)}-${U.pad(d.getDate())} ${U.pad(d.getHours())}:${U.pad(d.getMinutes())}`; };
+const view = c => ({ key: c.key, start: fmt(c.start), end: fmt(c.end) });
+
+// Pay day 31 at 03:00
+Cycle.configure({ payDay: 31, payHour: 3, payMinute: 0 });
+eq('31 Jan 03:00 starts Feb cycle', view(Cycle.cycleFor(t(2027, 1, 31, 3, 0))), { key: '2027-02', start: '2027-01-31 03:00', end: '2027-02-28 03:00' });
+eq('31 Jan 02:59 still Jan cycle', view(Cycle.cycleFor(t(2027, 1, 31, 2, 59))), { key: '2027-01', start: '2026-12-31 03:00', end: '2027-01-31 03:00' });
+eq('28 Feb 02:59 still Feb cycle', Cycle.cycleFor(t(2027, 2, 28, 2, 59)).key, '2027-02');
+eq('28 Feb 03:00 (no 31st) starts Mar cycle', view(Cycle.cycleFor(t(2027, 2, 28, 3, 0))), { key: '2027-03', start: '2027-02-28 03:00', end: '2027-03-31 03:00' });
+eq('leap year: 28 Feb 2028 10:00 still Feb', Cycle.cycleFor(t(2028, 2, 28, 10)).key, '2028-02');
+eq('leap year: 29 Feb 2028 03:00 starts Mar', view(Cycle.cycleFor(t(2028, 2, 29, 3))), { key: '2028-03', start: '2028-02-29 03:00', end: '2028-03-31 03:00' });
+eq('30-day month: 7 Dec 2026', view(Cycle.cycleFor(t(2026, 12, 7, 12))), { key: '2026-12', start: '2026-11-30 03:00', end: '2026-12-31 03:00' });
+eq('year rollover: 31 Dec 2026 05:00', view(Cycle.cycleFor(t(2026, 12, 31, 5))), { key: '2027-01', start: '2026-12-31 03:00', end: '2027-01-31 03:00' });
+eq('1 Jan 2027 00:30 in Jan cycle', Cycle.cycleFor(t(2027, 1, 1, 0, 30)).key, '2027-01');
+eq('shift +1 across year', Cycle.shift(Cycle.cycleFor(t(2026, 12, 7)), 1).key, '2027-01');
+eq('shift -12', Cycle.shift(Cycle.cycleFor(t(2026, 12, 7)), -12).key, '2025-12');
+
+// Cycles tile time exactly: each end == next start, keys step one month
+let c = Cycle.build(2025, 0), gaps = 0, keyErr = 0;
+for (let i = 0; i < 60; i++) {
+  const n = Cycle.shift(c, 1);
+  if (c.end !== n.start) gaps++;
+  const [y, m] = c.key.split('-').map(Number);
+  const want = m === 12 ? `${y + 1}-01` : `${y}-${U.pad(m + 1)}`;
+  if (n.key !== want) keyErr++;
+  if (Cycle.cycleFor(n.start).key !== n.key || Cycle.cycleFor(n.start - 1).key !== c.key) keyErr++;
+  c = n;
+}
+eq('60 cycles: no gaps/overlaps', gaps, 0);
+eq('60 cycles: keys consecutive and boundaries exact', keyErr, 0);
+
+// Other pay days
+Cycle.configure({ payDay: 1, payHour: 0, payMinute: 0 });
+eq('pay day 1: 1 Mar 00:00 -> Mar', Cycle.cycleFor(t(2027, 3, 1)).key, '2027-03');
+eq('pay day 1: 28 Feb 23:59 -> Feb', Cycle.cycleFor(t(2027, 2, 28, 23, 59)).key, '2027-02');
+Cycle.configure({ payDay: 25, payHour: 9, payMinute: 30 });
+eq('pay day 25 09:30 -> next month', view(Cycle.cycleFor(t(2027, 1, 25, 9, 30))), { key: '2027-02', start: '2027-01-25 09:30', end: '2027-02-25 09:30' });
+eq('label for key', Cycle.labelForKey('2027-02'), new Date(2027, 1, 1).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' }));
+
+// Amount parsing / formatting
+eq('parse 45+30+12', U.parseAmount('45+30+12'), 8700);
+eq('parse 1,250.50', U.parseAmount('1,250.50'), 125050);
+eq('parse 0.1+0.2', U.parseAmount('0.1+0.2'), 30);
+eq('parse "12."', U.parseAmount('12.'), 1200);
+eq('parse ฿ 99', U.parseAmount('฿ 99'), 9900);
+eq('parse abc', Number.isNaN(U.parseAmount('abc')), true);
+eq('parse 1.234', Number.isNaN(U.parseAmount('1.234')), true);
+eq('parse empty', Number.isNaN(U.parseAmount('')), true);
+eq('baht 123456', U.baht(123456), '฿1,234.56');
+eq('baht -120000', U.baht(-120000), '-฿1,200');
+eq('baht sign', U.baht(5000, { sign: true }), '+฿50');
+eq('compact 1500000 (15,000 baht)', U.compact(1500000), '15K');
+eq('niceStep', [Charts.niceStep(130), Charts.niceStep(0.7), Charts.niceStep(4100)], [200, 1, 5000]);
+
+document.getElementById('out').textContent = `${fails === 0 ? 'ALL PASS' : `${fails} FAILED`} (${results.length} tests)\n` + results.join('\n');
+</script>
+</body>
+</html>

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LINE UI test</title>
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <!-- Runs the real app on a throwaway database with a fake slip server, then checks the results. -->
+  <header id="top"></header>
+  <main id="view"></main>
+  <button id="fab" data-act="add" aria-label="เพิ่มรายการ">+</button>
+  <nav id="tabs"></nav>
+  <div id="sheet-root" hidden></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <pre id="out">running</pre>
+  <!-- Only for headless runs with a server that answers /__hold slowly: keeps the load event waiting. A 404 here is harmless. -->
+  <img src="/__hold?ms=6000" alt="" hidden>
+
+  <script>
+    window.MONEY_DB_NAME = 'money-line-ui-test-' + Date.now();
+    const served = [
+      { id: 'a', receivedAt: Date.now(), is_slip: true, amount: 120, datetime: '', sender_name: 'นาย สมชาย ใ', receiver_name: 'ร้านข้าวมันไก่', bank: 'K PLUS', ref: 'R1', memo: '' },
+      { id: 'b', receivedAt: Date.now(), is_slip: true, amount: 5000, datetime: '', sender_name: 'นาง มาลี สุขใจ', receiver_name: 'MR. SOMCHAI J', bank: 'SCB', ref: 'R2', memo: 'ค่าจ้าง' },
+      { id: 'c', receivedAt: Date.now(), is_slip: true, amount: 300, datetime: '', sender_name: 'นาย สมชาย ใจดี', receiver_name: 'SOMCHAI JAIDEE', bank: 'KTB', ref: 'R3', memo: '' },
+    ];
+    const acked = [];
+    window.fetch = async (url, init = {}) => {
+      if (url.endsWith('/slips')) return new Response(JSON.stringify({ slips: served.filter(x => !acked.includes(x.id)) }));
+      if (url.endsWith('/ack')) { acked.push(...JSON.parse(init.body).ids); return new Response('{"ok":true}'); }
+      // Cloud backup (covered in cloud-test.html): an empty server that accepts uploads
+      if (url.endsWith('/backups')) return new Response('{"latest":null,"snaps":[]}');
+      if (url.includes('/backup?')) return new Response('{"ok":true}');
+      throw new Error('unexpected ' + url);
+    };
+    window.beforeBoot = async () => {
+      await DB.ensureSeed();
+      await DB.setSetting('lineUrl', 'https://bot.test');
+      await DB.setSetting('lineKey', 'k');
+      await DB.setSetting('myNames', 'สมชาย ใจดี, SOMCHAI JAIDEE');
+      await DB.setSetting('slipAutoSave', false); // first part checks the manual confirm screen
+      // Data saved by version 1.2: a category, a transaction that only had a category, a per-category budget
+      await DB.put('categories', { id: 900, name: 'อาหาร', icon: '🍜', type: 'expense', order: 0, archived: false });
+      await DB.put('transactions', { id: 901, type: 'expense', amount: 6000, categoryId: 900, date: Date.now() - 3600000, note: '', createdAt: 1, updatedAt: 1 });
+      await DB.put('transactions', { id: 902, type: 'expense', amount: 2000, categoryId: 900, date: Date.now() - 7200000, note: 'ก๋วยเตี๋ยว', createdAt: 1, updatedAt: 1 });
+      Cycle.configure(await DB.getSettings());
+      await DB.put('budgets', { cycle: Cycle.cycleFor(Date.now()).key, total: null, cats: { 900: 300000 } });
+    };
+  </script>
+  <script src="../js/util.js"></script>
+  <script src="../js/icons.js"></script>
+  <script src="../js/db.js"></script>
+  <script src="../js/cycle.js"></script>
+  <script src="../js/charts.js"></script>
+  <script src="../js/line.js"></script>
+  <script src="../js/cloud.js"></script>
+  <script src="../js/app.js"></script>
+  <!-- A module with top-level await holds back the load event until the checks finish -->
+  <script type="module">
+    const results = [];
+    let fails = 0;
+    function eq(name, got, want) {
+      const ok = JSON.stringify(got) === JSON.stringify(want);
+      if (!ok) fails++;
+      results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`}`);
+      document.getElementById('out').textContent = 'running\n' + results.join('\n');
+    }
+    // Yields with MessageChannel because headless browsers may pause setTimeout timers
+    const tick = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
+    const until = async (fn, ms = 4000) => { const t = Date.now(); while (!fn() && Date.now() - t < ms) await tick(); return fn(); };
+    const errors = [];
+    window.addEventListener('error', e => errors.push(e.message));
+    window.addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
+
+    await (async () => {
+      eq('banner after sync', Boolean(await until(() => document.querySelector('.slip-banner'))), true);
+      eq('all slips acked', acked, ['a', 'b', 'c']);
+      eq('inbox kept locally', S.settings.slipInbox.length, 3);
+
+      // The same slip sent again (new LINE message, same reference) must not be added twice
+      served.push({ ...served[1], id: 'b2' });
+      eq('resent slip in inbox ignored', await Line.sync(S.settings), 0);
+      eq('no duplicates on re-sync', (await DB.getSettings()).slipInbox.length, 3);
+
+      document.querySelector('.slip-banner').click();
+      const sheet = await until(() => document.querySelector('.sheet .slip-list'));
+      if (location.search.includes('look')) { document.getElementById('out').hidden = true; return; } // ?look leaves the sheet open for a screenshot
+      const on = li => li.querySelector('.seg button.on').dataset.type;
+      const lis = [...sheet.querySelectorAll('.slip')];
+      eq('guessed types', lis.map(on), ['expense', 'income', 'expense']);
+      eq('self-transfer hint', lis[2].querySelector('.note').textContent.includes('บัญชีของคุณเอง'), true);
+      eq('no category picker on slips', sheet.querySelector('select'), null);
+
+      lis[2].querySelector('[data-slip="skip"]').click();
+      await until(() => !lis[2].isConnected);
+      lis[0].querySelector('.slip-amount input').value = '125';
+      lis[0].querySelector('[data-slip="save"]').click();
+      await until(() => !lis[0].isConnected);
+      eq('header count updated', await until(() => document.querySelector('.sheet-head h2').textContent === 'สลิปรอยืนยัน (1)'), true);
+      lis[1].querySelector('[data-slip="save"]').click();
+      await until(() => document.querySelector('#sheet-root').hidden);
+
+      const txs = (await DB.getAll('transactions')).filter(t => t.slipKey).map(t => [t.type, t.amount, t.note, t.slipKey, 'categoryId' in t]);
+      eq('transactions saved', txs, [['expense', 12500, 'ร้านข้าวมันไก่', 'ref:R1', false], ['income', 500000, 'นาง มาลี สุขใจ · ค่าจ้าง', 'ref:R2', false]]);
+      eq('inbox empty', (await DB.getSettings()).slipInbox, []);
+      await until(() => !document.querySelector('.slip-banner'));
+      eq('banner gone', Boolean(document.querySelector('.slip-banner')), false);
+      eq('home shows income', document.querySelector('.stat-value.income').textContent, '฿5,000');
+
+      // A slip that was already saved is sent again: it must be ignored
+      served.push({ ...served[0], id: 'a2' });
+      eq('resent saved slip ignored', await Line.sync(S.settings), 0);
+
+      // Auto-save: slips with my name as sender/receiver are saved straight away, others wait
+      await DB.setSetting('slipAutoSave', true);
+      await reloadSettings();
+      served.push(
+        { id: 'd', receivedAt: Date.now(), is_slip: true, amount: 89.5, datetime: '2026-12-01T12:30', sender_name: 'MR. SOMCHAI J', receiver_name: 'ร้านกาแฟ', bank: 'K PLUS', ref: 'R4', memo: '' },
+        { id: 'e', receivedAt: Date.now(), is_slip: true, amount: 40, datetime: '', sender_name: 'นาง มาลี สุขใจ', receiver_name: 'นาย ก้อง ดีใจ', bank: 'SCB', ref: 'R5', memo: '' },
+      );
+      await syncSlips();
+      const auto = (await DB.getAll('transactions')).find(t => t.slipKey === 'ref:R4');
+      eq('confident slip auto-saved', auto && [auto.type, auto.amount, auto.note, auto.source], ['expense', 8950, 'ร้านกาแฟ', 'line-auto']);
+      eq('unsure slip waits', (await DB.getSettings()).slipInbox.map(x => x.id), ['e']);
+
+      // Old data: a transaction that only had a category keeps the category name as its text
+      eq('old category kept as text', [(await DB.get('transactions', 901)).note, (await DB.get('transactions', 902)).note], ['อาหาร', 'ก๋วยเตี๋ยว']);
+
+      // Home: no category sections, latest entries can be tapped to edit
+      location.hash = '#home';
+      await until(() => document.querySelector('.recent'));
+      eq('no category sections on home', /หมวด/.test(document.querySelector('#view').textContent), false);
+      eq('old per-category budget becomes the total', document.querySelector('.hero-sub').textContent.includes('฿3,000'), true);
+      eq('bottom bar drawn', [...document.querySelectorAll('#tabs a')].map(x => x.dataset.view), ['home', 'list', 'budget', 'settings']);
+      document.querySelector('[data-act="chart-days"][data-days="30"]').click();
+      eq('chart range switch', Boolean(await until(() => document.querySelector('.chip-seg .on')?.dataset.days === '30' && document.querySelector('#daily-wrap svg'))), true);
+      eq('chart has 30 days', S.daily && S.daily.buckets.length, 30);
+      localStorage.removeItem('chartDays');
+      document.querySelector('.recent [data-id="901"]').click();
+      const form = await until(() => document.querySelector('#tx-form'));
+      eq('edit sheet has no categories', [form.querySelector('.cat-grid, [data-cat]'), form.querySelector('#f-amount').value, form.querySelector('#f-note').value], [null, '60', 'อาหาร']);
+      form.querySelector('#f-amount').value = '75';
+      form.querySelector('.seg [data-type="income"]').click();
+      form.querySelector('[data-type="expense"]').click();
+      form.requestSubmit();
+      await until(() => document.querySelector('#sheet-root').hidden);
+      const edited = await DB.get('transactions', 901);
+      eq('amount edited', [edited.type, edited.amount, edited.note], ['expense', 7500, 'อาหาร']);
+
+      // New entry without a category
+      document.querySelector('#fab').click();
+      const add = await until(() => document.querySelector('#tx-form'));
+      add.querySelector('#f-amount').value = '20+15';
+      add.querySelector('#f-note').value = 'กาแฟ';
+      add.requestSubmit();
+      await until(() => document.querySelector('#sheet-root').hidden);
+      const added = (await DB.getAll('transactions')).find(t => t.note === 'กาแฟ');
+      eq('new entry saved', added && [added.type, added.amount, 'categoryId' in added], ['expense', 3500, false]);
+      eq('list row shows the text', await until(() => [...document.querySelectorAll('.tx-cat')].some(el => el.textContent === 'กาแฟ')), true);
+
+      location.hash = '#list';
+      await until(() => document.querySelector('#list-body .tx-time'));
+      eq('list rows show only the time (day is in the heading)', [...document.querySelectorAll('#list-body .tx-time')].every(el => /^\d\d:\d\d$/.test(el.textContent)), true);
+
+      // Budget: one total only
+      location.hash = '#budget';
+      const bf = await until(() => document.querySelector('#budget-form'));
+      eq('budget form: total only', [bf.querySelectorAll('input').length, bf.total.value], [1, '3000']);
+      bf.total.value = '4000';
+      bf.requestSubmit();
+      await until(() => location.hash === '#home');
+      eq('budget saved', (await DB.get('budgets', S.cycle.key)), { cycle: S.cycle.key, total: 400000, cats: {} });
+
+      location.hash = '#settings';
+      eq('settings card', Boolean(await until(() => document.querySelector('#line-form input[name="myNames"]'))), true);
+      eq('auto-save box ticked', document.querySelector('#line-form input[name="slipAutoSave"]').checked, true);
+      eq('no category settings', /หมวด/.test(document.querySelector('#view').textContent), false);
+
+      // Delete all income/expense: totals back to 0, settings and budget kept
+      const asked = [];
+      window.confirm = msg => { asked.push(msg); return true; };
+      document.querySelector('[data-act="clear-txs"]').click();
+      await until(() => location.hash === '#home' && document.querySelector('.stat-value'));
+      eq('asked twice before deleting', asked.length, 2);
+      eq('all entries deleted', await DB.count('transactions'), 0);
+      eq('totals back to 0', await until(() => [...document.querySelectorAll('.stat-value')].map(el => el.textContent).join() === '฿0,฿0,฿0'), true);
+      const kept = await DB.getSettings();
+      eq('settings and budget kept', [kept.lineKey, kept.myNames !== '', kept.slipInbox, (await DB.get('budgets', S.cycle.key)).total], ['k', true, [], 400000]);
+      eq('no slip banner after delete', Boolean(document.querySelector('.slip-banner')), false);
+      eq('no JS errors', errors, []);
+
+      indexedDB.deleteDatabase(window.MONEY_DB_NAME);
+      document.getElementById('out').textContent = `${fails === 0 ? 'ALL PASS' : `${fails} FAILED`} (${results.length} tests)\n` + results.join('\n');
+    })().catch(e => { document.getElementById('out').textContent = 'CRASH ' + e.stack; });
+  </script>
+</body>
+</html>

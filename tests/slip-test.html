@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="th">
+<head><meta charset="utf-8"><title>slip tests</title></head>
+<body>
+<pre id="out">running</pre>
+<script src="../js/util.js"></script>
+<script src="../js/line.js"></script>
+<script>
+const results = [];
+let fails = 0;
+function eq(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) fails++;
+  results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`}`);
+}
+const me = ['สมชาย ใจดี', 'SOMCHAI JAIDEE'];
+const slip = (sender_name, receiver_name) => ({ sender_name, receiver_name });
+
+eq('tokens strip title', Line.nameTokens('นาย สมชาย ใ'), ['สมชาย', 'ใ']);
+eq('tokens strip English title and dots', Line.nameTokens('MR. SOMCHAI J.'), ['somchai', 'j']);
+eq('tokens strip masking', Line.nameTokens('น.ส. สมหญิง ร***'), ['สมหญิง', 'ร']);
+eq('tokens title without space', Line.nameTokens('นางสาวสมหญิง รักดี'), ['สมหญิง', 'รักดี']);
+
+eq('match full name', Line.sameName('นาย สมชาย ใจดี', 'สมชาย ใจดี'), true);
+eq('match masked surname', Line.sameName('นาย สมชาย ใ', 'สมชาย ใจดี'), true);
+eq('match English masked', Line.sameName('MR. SOMCHAI J', 'SOMCHAI JAIDEE'), true);
+eq('match first name only on slip', Line.sameName('สมชาย', 'สมชาย ใจดี'), true);
+eq('different surname', Line.sameName('นาย สมชาย รักชาติ', 'สมชาย ใจดี'), false);
+eq('different first name', Line.sameName('นาย สมศักดิ์ ใจดี', 'สมชาย ใจดี'), false);
+eq('empty slip name', Line.sameName('', 'สมชาย ใจดี'), false);
+
+eq('I receive -> income', Line.classify(slip('นาง มาลี สุขใจ', 'นาย สมชาย ใ'), me), 'income');
+eq('I pay a shop -> expense', Line.classify(slip('MR. SOMCHAI J', 'ร้านข้าวมันไก่ป้าแดง'), me), 'expense');
+eq('own accounts -> self', Line.classify(slip('นาย สมชาย ใจดี', 'SOMCHAI JAIDEE'), me), 'self');
+eq('not my slip -> unknown', Line.classify(slip('นาง มาลี สุขใจ', 'นาย ก้อง ดีใจ'), me), 'unknown');
+eq('no names set -> unknown', Line.classify(slip('นาย สมชาย ใจดี', 'ร้าน'), []), 'unknown');
+eq('name list from settings', Line.myNameList({ myNames: ' สมชาย ใจดี ,SOMCHAI JAIDEE,, ' }), me);
+
+const fmt = ms => { const d = new Date(ms); return `${d.getFullYear()}-${U.pad(d.getMonth() + 1)}-${U.pad(d.getDate())} ${U.pad(d.getHours())}:${U.pad(d.getMinutes())}`; };
+eq('slip time', fmt(Line.slipTime({ datetime: '2026-12-07T14:05', receivedAt: 0 })), '2026-12-07 14:05');
+eq('Buddhist year fixed', fmt(Line.slipTime({ datetime: '2569-12-07T14:05', receivedAt: 0 })), '2026-12-07 14:05');
+eq('no date -> received time', Line.slipTime({ datetime: '', receivedAt: 1234 }), 1234);
+eq('bad date -> received time', Line.slipTime({ datetime: '7 ธ.ค.', receivedAt: 99 }), 99);
+
+eq('key by ref', Line.slipKey({ id: '1', ref: 'ABC' }), 'ref:ABC');
+eq('key by message id', Line.slipKey({ id: '1', ref: '' }), 'line:1');
+
+document.getElementById('out').textContent = `${fails === 0 ? 'ALL PASS' : `${fails} FAILED`} (${results.length} tests)\n` + results.join('\n');
+</script>
+</body>
+</html>

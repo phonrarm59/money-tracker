@@ -1,0 +1,17 @@
+{
+  "name": "งบรายเดือน",
+  "short_name": "งบรายเดือน",
+  "description": "ควบคุมการใช้เงินในแต่ละรอบเงินเดือน",
+  "lang": "th",
+  "start_url": "./#home",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f4f4",
+  "theme_color": "#f7f4f4",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
