@@ -71,6 +71,39 @@
     const tick = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
     const until = async (fn, ms = 4000) => { const t = Date.now(); while (!fn() && Date.now() - t < ms) await tick(); return fn(); };
     const errors = [];
+    // The smallest .glb: one triangle 2 units tall and one animation called "Bounce"
+    function tinyGlb() {
+      const bin = new Float32Array([0, 0, 0, 1, 0, 0, 0, 2, 0, /* times */ 0, 1, /* moves */ 0, 0, 0, 0, 0.5, 0]).buffer;
+      const json = new TextEncoder().encode(JSON.stringify({
+        asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }],
+        nodes: [{ name: 'Tri', mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        buffers: [{ byteLength: 68 }],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 8 }, { buffer: 0, byteOffset: 44, byteLength: 24 }],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 2, 0] },
+          { bufferView: 1, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [1] },
+          { bufferView: 2, componentType: 5126, count: 2, type: 'VEC3' },
+        ],
+        animations: [{ name: 'Bounce', channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }], samplers: [{ input: 1, output: 2 }] }],
+      }));
+      const jsonLen = Math.ceil(json.length / 4) * 4;
+      const out = new Uint8Array(12 + 8 + jsonLen + 8 + 68);
+      const dv = new DataView(out.buffer);
+      dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, out.length, true);
+      dv.setUint32(12, jsonLen, true); dv.setUint32(16, 0x4E4F534A, true);
+      out.fill(0x20, 20, 20 + jsonLen); out.set(json, 20);
+      dv.setUint32(20 + jsonLen, 68, true); dv.setUint32(24 + jsonLen, 0x004E4942, true);
+      out.set(new Uint8Array(bin), 28 + jsonLen);
+      return new File([out], 'tiny.glb');
+    }
+    // Picks a file in the hidden file input, like the user does
+    function pickFile(input, file) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     window.addEventListener('error', e => errors.push(e.message));
     window.addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
 
@@ -157,6 +190,30 @@
       eq('mood tab: tap a row to edit it', Boolean(await until(() => document.querySelector('#tx-form'))), true);
       document.querySelector('[data-act="close-sheet"]').click();
       await until(() => document.querySelector('#sheet-root').hidden);
+
+      // Own model: picked in Settings, kept on this device, shown instead of the man with its own animation
+      location.hash = '#settings';
+      pickFile(await until(() => document.querySelector('#char-file')), new File(['not a model'], 'notes.txt'));
+      eq('own model: other files refused', await until(() => /ไม่ใช่โมเดล/.test(document.querySelector('#toast').textContent)), true);
+      eq('own model: nothing kept', await Mood.modelInfo(), null);
+      pickFile(document.querySelector('#char-file'), tinyGlb());
+      const charCard = await until(() => document.querySelector('#char-card'), 15000);
+      eq('own model: kept and listed', [Boolean(charCard) && /tiny\.glb/.test(charCard.textContent), document.querySelectorAll('[data-char-mood]').length], [true, 5]);
+      eq('own model: every mood gets an animation', (await Mood.modelInfo()).map, { ecstatic: 0, happy: 0, neutral: 0, sad: 0, miserable: 0 });
+      location.hash = '#mood';
+      await until(() => document.querySelector('#mood-stage.mood-ready, #mood-stage.mood-failed'), 15000);
+      await until(() => Mood.figure().clip === 'Bounce');
+      eq('own model: shown instead of the man, playing', Mood.figure(), { own: true, clip: 'Bounce' });
+      location.hash = '#settings';
+      const still = await until(() => document.querySelector(`[data-char-mood="${S.mood.mood}"]`));
+      still.value = '-1';
+      still.dispatchEvent(new Event('change', { bubbles: true }));
+      await until(() => /บันทึกท่า/.test(document.querySelector('#toast').textContent));
+      eq('own model: a mood can stand still', (await Mood.modelInfo()).map[S.mood.mood], -1);
+      window.confirm = () => true;
+      document.querySelector('[data-act="char-reset"]').click();
+      await until(() => !document.querySelector('#char-card'));
+      eq('own model: back to the man', [await Mood.modelInfo(), Mood.figure().own], [null, false]);
       eq('mood scene loads (or shows the emoji fallback)', Boolean(await until(() => stage.matches('.mood-ready, .mood-failed'), 15000)), true);
 
       // Home: no category sections, latest entries can be tapped to edit
@@ -223,6 +280,7 @@
       eq('no JS errors', errors, []);
 
       indexedDB.deleteDatabase(window.MONEY_DB_NAME);
+      indexedDB.deleteDatabase(window.MONEY_DB_NAME + '-character');
       document.getElementById('out').textContent = `${fails === 0 ? 'ALL PASS' : `${fails} FAILED`} (${results.length} tests)\n` + results.join('\n');
     })().catch(e => { document.getElementById('out').textContent = 'CRASH ' + e.stack; });
   </script>

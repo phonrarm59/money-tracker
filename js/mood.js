@@ -6,9 +6,18 @@
 //
 // Axes: the man faces +z (the camera). Arm and leg pivots rotate about x (negative = swing forward) and
 // z (positive raises the arm on the +x side outward).
+//
+// Instead of him, the user can pick their own model (.glb) in Settings. It is kept only on this device,
+// in its own small database (never in backups or the cloud copy), and plays one of its own animations
+// per mood.
 
 const Mood = (() => {
   const THREE_URL = new URL('vendor/three.module.min.js', document.currentScript.src).href;
+  const LOADER_URL = new URL('vendor/GLTFLoader.js', document.currentScript.src).href;
+  // Test pages set MONEY_DB_NAME, so their model database is separate too
+  const MODEL_DB = (window.MONEY_DB_NAME || 'money-db') + '-character';
+  const MOOD_KEYS = ['ecstatic', 'happy', 'neutral', 'sad', 'miserable'];
+  const FIG_HEIGHT = 2.4; // a model is scaled to about the built-in man's height
   let T = null;
   let loading = null;
   let ctx = null; // everything three.js, built once
@@ -16,6 +25,8 @@ const Mood = (() => {
   let resizeObs = null;
   let raf = 0;
   let state = { mood: 'neutral', label: '', amount: '', emoji: '🙂' };
+  let meta; // the user's model without its bytes: { name, size, savedAt, clips: [{ name, duration }], map: { mood: clip index or -1 } }, null for none, undefined before reading
+  let parsed = null; // promise of { savedAt, gltf } for that model
 
   const COLORS = {
     skin: 0xf6caa8, hair: 0x2a1d17, shirt: 0xdc2626, shirtDark: 0xb91c1c, pants: 0x334155,
@@ -362,9 +373,191 @@ const Mood = (() => {
       c.spin *= 0.97; // drifts back to facing the camera
     }
     c.rig.rotation.y = c.spin + Math.sin(t * 0.4) * 0.18;
-    apply(pose(state.mood, t), dt);
-    face(state.mood, t);
+    if (c.fig) {
+      playFor(state.mood);
+      c.fig.mixer.update(dt);
+    } else {
+      apply(pose(state.mood, t), dt);
+    }
+    face(state.mood, t); // also the rain cloud and the coins, which the user's model gets too
     c.renderer.render(c.scene, c.camera);
+  }
+
+  // ---------- the user's own model ----------
+
+  function modelDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(MODEL_DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('files');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  // Runs fn(store) in one transaction; resolves with the result of the request fn returns
+  async function modelTx(mode, fn) {
+    const db = await modelDb();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction('files', mode);
+        const req = fn(tx.objectStore('files'));
+        tx.oncomplete = () => resolve(req && req.result);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('aborted'));
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  async function loadGltf(data) {
+    if (!T) T = await (loading || (loading = import(THREE_URL)));
+    const { GLTFLoader } = await import(LOADER_URL);
+    return new GLTFLoader().parseAsync(data, '');
+  }
+
+  // Which animation fits a mood, from its name; anything else gets the idle one (or the first)
+  const HINTS = {
+    ecstatic: /victory|win|cheer|celebrat|dance|jump|joy|excite/i,
+    happy: /happy|smile|wave|clap|cheer|joy/i,
+    neutral: /idle|stand|std|breath|wait|rest/i,
+    sad: /sad|tired|exhaust|sigh|lose|lost|defeat/i,
+    miserable: /cry|kneel|sit|defeat|lose|lost|death|die|dead/i,
+  };
+  function guessMap(clips) {
+    const find = re => clips.findIndex(c => re.test(c.name));
+    const idle = clips.length ? Math.max(0, find(HINTS.neutral)) : -1;
+    return Object.fromEntries(MOOD_KEYS.map(k => {
+      const i = find(HINTS[k]);
+      return [k, i >= 0 ? i : idle];
+    }));
+  }
+
+  async function modelInfo() {
+    if (meta === undefined) meta = (await modelTx('readonly', s => s.get('info')).catch(() => null)) || null;
+    return meta;
+  }
+
+  // Checks and keeps a picked .glb file; resolves with its info
+  async function saveModel(file) {
+    const data = await file.arrayBuffer();
+    const magic = new TextDecoder().decode(new Uint8Array(data, 0, Math.min(4, data.byteLength)));
+    if (magic !== 'glTF') throw new Error('ไฟล์นี้ไม่ใช่โมเดล .glb');
+    let gltf;
+    try {
+      gltf = await loadGltf(data);
+    } catch (err) {
+      throw new Error(`เปิดโมเดลไม่ได้: ${err.message || err}`);
+    }
+    let meshes = 0;
+    gltf.scene.traverse(o => { if (o.isMesh) meshes++; });
+    if (!meshes) throw new Error('ไฟล์นี้ไม่มีตัวโมเดล');
+    const clips = gltf.animations.map(a => ({ name: a.name || '', duration: a.duration }));
+    const info = { name: file.name || 'model.glb', size: data.byteLength, savedAt: Date.now(), clips, map: guessMap(clips) };
+    try {
+      await modelTx('readwrite', s => { s.put(data, 'data'); return s.put(info, 'info'); });
+    } catch (err) {
+      throw new Error(err && err.name === 'QuotaExceededError' ? 'พื้นที่ในเครื่องไม่พอเก็บไฟล์นี้' : `บันทึกโมเดลไม่ได้: ${err && err.message}`);
+    }
+    meta = info;
+    parsed = Promise.resolve({ savedAt: info.savedAt, gltf });
+    parsed.savedAt = info.savedAt;
+    if (ctx && stage) showFigure(await parsed);
+    return info;
+  }
+
+  // Which of the model's animations plays for a mood (-1: stand still)
+  async function setClip(mood, index) {
+    const info = await modelInfo();
+    if (!info) return;
+    info.map = { ...info.map, [mood]: index };
+    await modelTx('readwrite', s => s.put(info, 'info'));
+  }
+
+  // Back to the built-in man; the file is deleted from this device
+  async function clearModel() {
+    await modelTx('readwrite', s => { s.delete('data'); return s.delete('info'); });
+    meta = null;
+    parsed = null;
+    if (ctx) showFigure(null);
+  }
+
+  // Shows the user's model (loaded once per session) or the built-in man
+  async function ensureFigure() {
+    const info = await modelInfo();
+    if (!info) return showFigure(null);
+    if (!parsed || parsed.savedAt !== info.savedAt) {
+      const p = modelTx('readonly', s => s.get('data')).then(loadGltf).then(gltf => ({ savedAt: info.savedAt, gltf }));
+      p.savedAt = info.savedAt;
+      p.catch(() => { if (parsed === p) parsed = null; });
+      parsed = p;
+    }
+    showFigure(await parsed);
+  }
+
+  function disposeTree(obj) {
+    obj.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      for (const m of [].concat(o.material || [])) {
+        for (const v of Object.values(m)) if (v && v.isTexture) v.dispose();
+        m.dispose();
+      }
+    });
+  }
+
+  function showFigure(loaded) {
+    const c = ctx;
+    if (c.fig && c.fig.src === loaded) return;
+    if (c.fig) {
+      c.fig.mixer.stopAllAction();
+      c.rig.remove(c.fig.holder);
+      if (!loaded || c.fig.src.gltf !== loaded.gltf) disposeTree(c.fig.holder);
+      c.fig = null;
+    }
+    c.body.visible = !loaded;
+    if (!loaded) {
+      c.head.add(c.cloud);
+      c.cloud.position.set(0, 0.75, 0);
+      c.cloud.scale.setScalar(1);
+      return;
+    }
+    const model = loaded.gltf.scene;
+    const clips = loaded.gltf.animations;
+    const holder = new T.Group();
+    holder.add(model);
+    c.rig.add(holder);
+    const mixer = new T.AnimationMixer(model);
+    // Measure it in its idle pose (or as it comes), then scale it to his height with its feet on the ground
+    model.position.set(0, 0, 0);
+    model.scale.setScalar(1);
+    const idle = clips[meta && meta.map ? meta.map.neutral : -1];
+    if (idle) {
+      mixer.clipAction(idle).play();
+      mixer.update(0);
+    }
+    holder.updateMatrixWorld(true);
+    const box = new T.Box3().setFromObject(model, true);
+    mixer.stopAllAction();
+    const size = box.getSize(new T.Vector3());
+    const k = FIG_HEIGHT / (size.y || 1);
+    model.scale.setScalar(k);
+    model.position.set(-(box.min.x + box.max.x) / 2 * k, -box.min.y * k, -(box.min.z + box.max.z) / 2 * k);
+    model.traverse(o => { if (o.isMesh) o.frustumCulled = false; }); // animated parts can leave their bind-pose bounds
+    holder.add(c.cloud);
+    c.cloud.position.set(0, FIG_HEIGHT + 0.45, 0);
+    c.cloud.scale.setScalar(1.3);
+    c.fig = { src: loaded, holder, mixer, clips, action: null, index: null };
+  }
+
+  // Cross-fades to the animation chosen for this mood
+  function playFor(mood) {
+    const f = ctx.fig;
+    const index = meta && meta.map && Number.isInteger(meta.map[mood]) ? meta.map[mood] : -1;
+    if (f.index === index) return;
+    f.index = index;
+    const next = f.clips[index] ? f.mixer.clipAction(f.clips[index]) : null;
+    if (next) next.reset().setLoop(T.LoopRepeat, Infinity).fadeIn(0.35).play();
+    if (f.action && f.action !== next) f.action.fadeOut(0.35);
+    f.action = next;
   }
 
   function fit() {
@@ -395,6 +588,13 @@ const Mood = (() => {
       el.insertAdjacentHTML('beforeend', `<div class="mood-fallback" aria-hidden="true">${state.emoji}</div>`);
       return;
     }
+    try {
+      await ensureFigure();
+    } catch (err) {
+      console.error('own model', err); // keep the built-in man
+      showFigure(null);
+    }
+    if (stage !== el) return;
     el.classList.add('mood-ready');
     el.prepend(ctx.renderer.domElement);
     if (document.fonts && document.fonts.load) await document.fonts.load('800 40px "Noto Sans Thai"').catch(() => {});
@@ -408,10 +608,16 @@ const Mood = (() => {
     frame();
   }
 
-  // Changes the mood without rebuilding (the preview chips)
+  // Changes the mood without rebuilding
   function set(next) {
     state = { ...state, ...next };
     if (ctx) drawScreen();
+  }
+
+  // What is on screen, for the test pages
+  function figure() {
+    if (!ctx || !ctx.fig) return { own: false, clip: null };
+    return { own: true, clip: ctx.fig.action ? ctx.fig.action.getClip().name : null };
   }
 
   // Leaving the tab: stop drawing
@@ -423,5 +629,5 @@ const Mood = (() => {
     stage = null;
   }
 
-  return { mount, set, unmount };
+  return { mount, set, unmount, modelInfo, saveModel, setClip, clearModel, figure };
 })();

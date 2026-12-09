@@ -1,6 +1,6 @@
 // Offline support: serve the app from cache, refresh the cache in the background.
 // Bump VERSION whenever app files change so phones pick up the new version.
-const VERSION = 'v15';
+const VERSION = 'v16';
 const CACHE = `money-${VERSION}`;
 const ASSETS = [
   './',
@@ -19,6 +19,9 @@ const ASSETS = [
   './js/mood.js',
   './js/vendor/three.module.min.js',
   './js/vendor/three.core.js',
+  './js/vendor/GLTFLoader.js',
+  './js/vendor/BufferGeometryUtils.js',
+  './js/vendor/SkeletonUtils.js',
   './js/app.js',
   './icons/icon-192.png',
   './icons/icon-512.png',

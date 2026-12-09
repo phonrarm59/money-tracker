@@ -4,3 +4,6 @@ README.md
 css/style-dark-backup.css
 .env*
 .gitignore
+# 3D model files stay on the phone (picked in Settings), never in the repo or on the site
+*.glb
+*.gltf

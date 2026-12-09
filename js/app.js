@@ -269,8 +269,54 @@ const MOODS = [
   { key: 'miserable', min: -Infinity, emoji: '😭' },
 ];
 
+const MOOD_NAMES = { ecstatic: '🤩 เหลือ 10,000 ขึ้นไป', happy: '😄 เหลือ 6,000–9,999', neutral: '🙂 เหลือ 3,000–5,999', sad: '😟 เหลือ 1,000–2,999', miserable: '😭 เหลือต่ำกว่า 1,000' };
+
 function moodFor(left) {
   return MOODS.find(m => left / 100 >= m.min);
+}
+
+// Settings: use your own 3D model (.glb) instead of the built-in man; it stays on this device only
+async function characterCard() {
+  const m = await Mood.modelInfo().catch(() => null);
+  const head = `<h2>${Icon('smile', 'h-ico')} ตัวละครในแท็บอารมณ์</h2>`;
+  const input = '<input id="char-file" type="file" hidden>';
+  if (!m) {
+    return `<section class="card">${head}
+      <p class="muted small">ตอนนี้ใช้ตัวการ์ตูนถือมือถือ เลือกไฟล์โมเดล 3 มิติ (.glb) จากเครื่องมาใช้แทนได้ ไฟล์เก็บไว้ในเครื่องนี้เท่านั้น ไม่ขึ้นเว็บและไม่อยู่ในข้อมูลสำรอง</p>
+      <button class="btn block" data-act="char-pick">เลือกไฟล์ .glb</button>${input}
+    </section>`;
+  }
+  const options = sel => `<option value="-1" ${sel < 0 ? 'selected' : ''}>ยืนนิ่ง</option>` + m.clips.map((c, i) =>
+    `<option value="${i}" ${i === sel ? 'selected' : ''}>ท่า ${i + 1} · ${U.esc(c.name || 'ไม่มีชื่อ')} (${c.duration.toFixed(1)} วิ)</option>`).join('');
+  return `<section class="card" id="char-card">${head}
+    <p class="small">ใช้โมเดล <b>${U.esc(m.name)}</b> (${(m.size / 1048576).toFixed(1)} MB) เก็บไว้ในเครื่องนี้เท่านั้น</p>
+    ${m.clips.length
+      ? `<p class="muted small">เลือกท่าที่จะเล่นตามเงินที่เหลือ</p>
+        ${MOODS.map(x => `<label class="field"><span>${MOOD_NAMES[x.key]}</span><select data-char-mood="${x.key}">${options(m.map[x.key])}</select></label>`).join('')}`
+      : '<p class="muted small">ไฟล์นี้ไม่มีท่าทางมาด้วย ตัวละครจะยืนนิ่ง</p>'}
+    <div class="btn-row">
+      <button class="btn" data-act="char-pick">เปลี่ยนไฟล์</button>
+      <button class="btn danger" data-act="char-reset">กลับไปใช้ตัวเดิม</button>
+    </div>${input}
+  </section>`;
+}
+
+async function pickCharacter(file) {
+  toast('กำลังเปิดโมเดล…');
+  try {
+    const m = await Mood.saveModel(file);
+    toast(m.clips.length ? `ใช้ตัวละครใหม่แล้ว มี ${m.clips.length} ท่า` : 'ใช้ตัวละครใหม่แล้ว');
+  } catch (err) {
+    toast(err.message || 'เปิดโมเดลไม่ได้');
+  }
+  render();
+}
+
+async function resetCharacter() {
+  if (!confirm('กลับไปใช้ตัวการ์ตูนเดิม? ไฟล์โมเดลจะถูกลบออกจากเครื่องนี้')) return;
+  await Mood.clearModel();
+  toast('กลับไปใช้ตัวเดิมแล้ว');
+  render();
 }
 
 async function viewMood() {
@@ -401,6 +447,8 @@ async function viewSettings() {
 
   ${cloudCard()}
 
+  ${await characterCard()}
+
   <section class="card">
     <h2>${Icon('download', 'h-ico')} สำรองเป็นไฟล์</h2>
     <p class="muted small">ข้อมูลทั้งหมดเก็บอยู่ในเครื่องนี้เท่านั้น ถ้าล้างข้อมูลเบราว์เซอร์หรือเปลี่ยนเครื่อง ข้อมูลจะหาย ควรสำรองเป็นไฟล์ไว้ทุกเดือน (เช่น เก็บใน Google Drive หรือส่งเข้า LINE ตัวเอง)</p>
@@ -425,7 +473,7 @@ async function viewSettings() {
     <p class="muted small mt-16">ลบทุกอย่าง รวมการตั้งค่าสลิปและรหัสเชื่อมต่อ (ต้องกรอกใหม่)</p>
     <button class="btn danger block" data-act="wipe">ลบข้อมูลทั้งหมด</button>
   </section>
-  <p class="muted small center">เวอร์ชัน 2.0</p>`;
+  <p class="muted small center">เวอร์ชัน 2.1</p>`;
 }
 
 async function saveCycleSettings(form) {
@@ -514,6 +562,7 @@ async function wipeAll() {
   if (!confirm('ลบข้อมูลทั้งหมด (รายการ งบ และการตั้งค่า)?')) return;
   if (!confirm('ยืนยันอีกครั้ง: ลบแล้วกู้คืนไม่ได้ ถ้าไม่มีไฟล์สำรอง')) return;
   await DB.wipe();
+  await Mood.clearModel().catch(() => {});
   await DB.ensureSeed();
   await reloadSettings();
   S.cycle = Cycle.cycleFor(Date.now());
@@ -655,6 +704,8 @@ function bindGlobal() {
       'slip-sync': () => syncSlips(),
       'cloud-backup': cloudBackupNow,
       'cloud-restore': () => { closeSheet(); openCloudRestore(); },
+      'char-pick': () => $('#char-file').click(),
+      'char-reset': resetCharacter,
     };
     if (actions[act]) {
       e.preventDefault();
@@ -673,6 +724,13 @@ function bindGlobal() {
     if (e.target.id === 'import-file' && e.target.files[0]) {
       importBackup(e.target.files[0]);
       e.target.value = '';
+    }
+    if (e.target.id === 'char-file' && e.target.files[0]) {
+      pickCharacter(e.target.files[0]);
+      e.target.value = '';
+    }
+    if (e.target.dataset.charMood) {
+      Mood.setClip(e.target.dataset.charMood, Number(e.target.value)).then(() => toast('บันทึกท่าแล้ว'));
     }
   });
 
