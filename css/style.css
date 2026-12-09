@@ -578,23 +578,6 @@ main.enter > *:nth-child(n+5) { animation-delay: 0.12s; }
 .mood-loading { position: absolute; inset: 0; display: grid; place-items: center; }
 .mood-ready .mood-loading, .mood-failed .mood-loading { display: none; }
 .mood-fallback { position: absolute; inset: 0; display: grid; place-items: center; font-size: 7rem; }
-/* Speech bubble over his head */
-.mood-bubble {
-  position: absolute; z-index: 1; left: 50%; top: 14px;
-  transform: translateX(-50%);
-  max-width: 86%;
-  padding: 8px 14px;
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 6px 18px rgba(127, 29, 29, 0.14);
-  font-weight: 700; font-size: 0.92rem;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  pointer-events: none;
-}
-.mood-bubble::after {
-  content: ""; position: absolute; left: 50%; bottom: -7px; margin-left: -7px;
-  border: 7px solid transparent; border-bottom: 0; border-top-color: #fff;
-}
 /* The balance card under the stage, like the one on his phone */
 .mood-balance {
   margin: 0 12px 12px;
@@ -612,17 +595,3 @@ main.enter > *:nth-child(n+5) { animation-delay: 0.12s; }
 .mood-balance-num.over { color: #fff1f2; }
 .mood-balance-sub { font-size: 0.8rem; opacity: 0.9; }
 .mood-balance-sub a { color: #fff; font-weight: 700; }
-.mood-chips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 10px; }
-.mood-chips button {
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 8px 2px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  transition: transform 0.1s, background 0.15s;
-}
-.mood-chips button span { font-size: 1.5rem; line-height: 1.2; }
-.mood-chips button small { font-size: 0.62rem; color: var(--text-2); line-height: 1.2; text-align: center; }
-.mood-chips button.on { background: var(--red-grad); border-color: transparent; box-shadow: 0 4px 12px rgba(220, 38, 38, 0.3); }
-.mood-chips button.on small { color: #fff; }
-.mood-chips button:active { transform: scale(0.95); }

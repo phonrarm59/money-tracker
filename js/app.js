@@ -262,13 +262,12 @@ function backupBanner(txCount) {
 
 // By the money left this cycle, in baht: the first row whose min it reaches
 const MOODS = [
-  { key: 'ecstatic', min: 10000, emoji: '🤩', text: 'รวยแล้วโว้ย!! ใช้ได้สบายเลย' },
-  { key: 'happy', min: 6000, emoji: '😄', text: 'ยังสบาย ๆ อยู่นะ' },
-  { key: 'neutral', min: 3000, emoji: '🙂', text: 'โอเค แต่ต้องคุมหน่อยแล้ว' },
-  { key: 'sad', min: 1000, emoji: '😟', text: 'เริ่มตึงแล้ว... ประหยัดหน่อย' },
-  { key: 'miserable', min: -Infinity, emoji: '😭', text: 'จะหมดตัวแล้ว ฮือออ' },
+  { key: 'ecstatic', min: 10000, emoji: '🤩' },
+  { key: 'happy', min: 6000, emoji: '😄' },
+  { key: 'neutral', min: 3000, emoji: '🙂' },
+  { key: 'sad', min: 1000, emoji: '😟' },
+  { key: 'miserable', min: -Infinity, emoji: '😭' },
 ];
-const MOOD_RANGES = { ecstatic: '10,000 ขึ้นไป', happy: '6,000–9,999', neutral: '3,000–5,999', sad: '1,000–2,999', miserable: 'ต่ำกว่า 1,000' };
 
 function moodFor(left) {
   return MOODS.find(m => left / 100 >= m.min);
@@ -276,20 +275,16 @@ function moodFor(left) {
 
 async function viewMood() {
   const { spent, income, budget, left } = await cycleTotals(S.cycle);
-  const actual = left == null ? MOODS[2] : moodFor(left);
-  if (S.moodPreview && S.moodPreview.cycle !== S.cycle.key) S.moodPreview = null;
-  const m = S.moodPreview ? MOODS.find(x => x.key === S.moodPreview.key) : actual;
+  const m = left == null ? MOODS[2] : moodFor(left);
   const label = left == null ? 'ยังไม่ตั้งงบ' : left < 0 ? 'เกินงบไปแล้ว' : 'ใช้ได้อีก';
   const amount = left == null ? U.baht(spent) : U.baht(Math.abs(left));
   S.mood = { mood: m.key, emoji: m.emoji, label, amount };
-  S.moodActual = actual.key;
 
   const sub = left == null
     ? `ใช้ไปแล้ว ${U.baht(spent)} · <a href="#budget">ตั้งงบ</a> เพื่อให้เขารู้ว่าเหลือเท่าไร`
     : `งบ ${U.baht(budget)}${income ? ` + รายรับ ${U.baht(income)}` : ''} − ใช้ไป ${U.baht(spent)}`;
   return `<section class="mood-card">
       <div id="mood-stage" class="mood-stage">
-        <div class="mood-bubble" id="mood-bubble">${m.emoji} ${m.text}</div>
         <div class="mood-loading muted small">กำลังโหลดตัวละคร…</div>
       </div>
       <div class="mood-balance">
@@ -297,27 +292,7 @@ async function viewMood() {
         <div class="mood-balance-num ${left != null && left < 0 ? 'over' : ''}">${amount}</div>
         <div class="mood-balance-sub">${sub}</div>
       </div>
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>${Icon('smile', 'h-ico')} ลองดูท่าอื่น</h2></div>
-      <p class="muted small">ตอนนี้ท่าทางตามยอดจริงคือ ${actual.emoji} (${MOOD_RANGES[actual.key]} บาท) แตะเพื่อดูท่าอื่นได้ ลากที่ตัวละครเพื่อหมุนดู</p>
-      <div class="mood-chips" role="group" aria-label="ท่าทาง">${MOODS.map(x =>
-        `<button type="button" data-act="mood-preview" data-mood="${x.key}" class="${x.key === m.key ? 'on' : ''}" aria-pressed="${x.key === m.key}"><span>${x.emoji}</span><small>${MOOD_RANGES[x.key]}</small></button>`).join('')}</div>
     </section>`;
-}
-
-// Preview another mood without reloading the scene
-function previewMood(key) {
-  S.moodPreview = key === S.moodActual ? null : { key, cycle: S.cycle.key };
-  const m = MOODS.find(x => x.key === key);
-  S.mood = { ...S.mood, mood: m.key, emoji: m.emoji };
-  Mood.set(S.mood);
-  const bubble = $('#mood-bubble');
-  if (bubble) bubble.textContent = `${m.emoji} ${m.text}`;
-  document.querySelectorAll('[data-act="mood-preview"]').forEach(b => {
-    b.classList.toggle('on', b.dataset.mood === key);
-    b.setAttribute('aria-pressed', String(b.dataset.mood === key));
-  });
 }
 
 // ---------- list ----------
@@ -665,7 +640,6 @@ function bindGlobal() {
       add: () => openTxSheet(null),
       'edit-tx': () => openTxSheet(id),
       'close-sheet': closeSheet,
-      'mood-preview': () => previewMood(el.dataset.mood),
       'chart-days': () => { localStorage.setItem('chartDays', el.dataset.days); render(); },
       export: () => exportBackup().catch(err => toast(`สำรองไม่สำเร็จ: ${err.message}`)),
       import: () => $('#import-file').click(),
@@ -707,7 +681,7 @@ function bindGlobal() {
   const main = $('#view');
   main.addEventListener('touchstart', e => {
     // Not on the 3D man: dragging there turns him around
-    tracking = S.view !== 'settings' && !e.target.closest('input, select, textarea, svg, canvas, .mood-chips');
+    tracking = S.view !== 'settings' && !e.target.closest('input, select, textarea, svg, canvas');
     sx = e.touches[0].clientX;
     sy = e.touches[0].clientY;
   }, { passive: true });

@@ -143,13 +143,12 @@
         ['ecstatic', 'ecstatic', 'happy', 'happy', 'neutral', 'neutral', 'sad', 'sad', 'miserable', 'miserable', 'miserable']);
       location.hash = '#mood';
       const stage = await until(() => document.querySelector('#mood-stage'));
-      eq('mood tab: balance card and 5 poses', [Boolean(document.querySelector('.mood-balance-num')), document.querySelectorAll('[data-act="mood-preview"]').length], [true, 5]);
-      eq('mood tab: pose matches the money left', document.querySelector('.mood-chips .on').dataset.mood, S.moodActual);
+      const { left } = await cycleTotals(S.cycle);
+      eq('mood tab: balance card shows the money left', document.querySelector('.mood-balance-num').textContent, U.baht(Math.abs(left)));
+      eq('mood tab: pose matches the money left', S.mood.mood, moodFor(left).key);
+      eq('mood tab: no speech bubble or pose picker', [document.querySelector('.mood-bubble'), document.querySelector('[data-act="mood-preview"]')], [null, null]);
       eq('mood tab: no add button', getComputedStyle(document.querySelector('#fab')).display, 'none');
       eq('mood scene loads (or shows the emoji fallback)', Boolean(await until(() => stage.matches('.mood-ready, .mood-failed'), 15000)), true);
-      document.querySelector('[data-act="mood-preview"][data-mood="miserable"]').click();
-      eq('preview another pose', [document.querySelector('#mood-bubble').textContent.includes('จะหมดตัว'), document.querySelector('.mood-chips .on').dataset.mood, S.mood.mood], [true, 'miserable', 'miserable']);
-      eq('preview keeps the scene', document.querySelector('#mood-stage') === stage, true);
 
       // Home: no category sections, latest entries can be tapped to edit
       location.hash = '#home';
