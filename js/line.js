@@ -3,6 +3,9 @@
 // Sync pulls new slips from the worker into a local inbox (settings key "slipInbox") and deletes
 // them on the worker, so slip data stays on the server only until the app has it.
 // Each slip waits in the inbox until the user confirms it as income or expense.
+// A forwarded bank notification arrives in the same shape with direction 'in' or 'out' ("notice"), so it
+// is income or expense without needing the user's name. A notice and a slip for the same transfer are
+// recognised (same amount, within 15 minutes) and only one of them is kept.
 
 const Line = (() => {
   const TITLES = /^(นางสาว|นาง|นาย|น\.ส\.?|ด\.ช\.?|ด\.ญ\.?|mrs\.?|mr\.?|ms\.?|miss)\s*/i;
@@ -30,8 +33,12 @@ const Line = (() => {
     return String(settings.myNames || '').split(/[,\n]/).map(x => x.trim()).filter(Boolean);
   }
 
+  const isNotice = slip => slip.direction === 'in' || slip.direction === 'out';
+
   // 'income' | 'expense' | 'self' (between own accounts) | 'unknown'
   function classify(slip, names) {
+    if (slip.direction === 'in') return 'income';
+    if (slip.direction === 'out') return 'expense';
     const isMe = n => names.some(my => sameName(n, my));
     const fromMe = isMe(slip.sender_name), toMe = isMe(slip.receiver_name);
     if (fromMe && toMe) return 'self';
@@ -52,6 +59,19 @@ const Line = (() => {
 
   function slipKey(slip) {
     return slip.ref ? `ref:${slip.ref}` : `line:${slip.id}`;
+  }
+
+  // A bank notification and a slip (or an entry typed in by hand) for the same transfer
+  const TWIN_MS = 15 * 60 * 1000;
+  // { notice, amount (satang), time } for a slip from the server or a saved transaction
+  function twinInfo(x) {
+    if ('slipKey' in x || 'createdAt' in x) return { notice: Boolean(x.fromNotice), amount: x.amount, time: x.date };
+    return { notice: isNotice(x), amount: Math.round(Number(x.amount) * 100), time: slipTime(x) };
+  }
+  // The first unused entry of pool that is the other kind (notice vs not), same amount, close in time
+  function findTwin(info, pool) {
+    return pool.find(p => !p.used && p.info.notice !== info.notice && p.info.amount === info.amount
+      && Math.abs(p.info.time - info.time) <= TWIN_MS);
   }
 
   function configured(settings) {
@@ -92,10 +112,17 @@ const Line = (() => {
       let added = 0;
       await updateInbox(async inbox => {
         const known = new Set(inbox.map(slipKey));
+        // Saved in the last 60 days: the only ones a slip or notice that arrives now could duplicate
+        const recent = (await DB.range(Date.now() - 60 * 86400000, Date.now() + 86400000));
         for (const t of await DB.getAll('transactions')) if (t.slipKey) known.add(t.slipKey);
+        const pool = [...recent, ...inbox].map(x => ({ info: twinInfo(x) }));
         for (const s of slips) {
           if (known.has(slipKey(s))) continue;
           known.add(slipKey(s));
+          const info = twinInfo(s);
+          const twin = findTwin(info, pool);
+          if (twin) { twin.used = true; continue; } // the same transfer already came in the other way
+          pool.push({ info });
           inbox.push(s);
           added++;
         }
@@ -113,6 +140,7 @@ const Line = (() => {
 
   return {
     nameTokens, sameName, myNameList, classify, slipTime, slipKey, configured, sync, updateInbox,
+    isNotice, twinInfo, findTwin,
     get lastSync() { return lastSync; },
   };
 })();
@@ -148,20 +176,25 @@ function slipBanner() {
 function slipTransaction(slip, type, amount, source) {
   const now = Date.now();
   const other = type === 'income' ? slip.sender_name : slip.receiver_name;
+  const notice = Line.isNotice(slip);
+  // A notice often has no name: fall back to "เงินเข้า · SCB" rather than an empty note
+  const parts = [other, slip.memo].filter(Boolean);
+  if (!parts.length && notice) parts.push(slip.direction === 'in' ? 'เงินเข้า' : 'เงินออก', slip.bank);
   return {
     type, amount, date: Line.slipTime(slip),
-    note: [other, slip.memo].filter(Boolean).join(' · ').slice(0, 100),
+    note: parts.filter(Boolean).join(' · ').slice(0, 100),
     slipKey: Line.slipKey(slip), source,
+    ...(notice ? { fromNotice: true } : {}),
     createdAt: now, updatedAt: now,
   };
 }
 
-// Saves slips where the user's own name is clearly the sender or the receiver.
-// Slips between the user's own accounts, or without the user's name, stay in the inbox.
+// Saves slips where the user's own name is clearly the sender or the receiver, and bank notices
+// (which say in or out themselves). Slips between the user's own accounts, or without the user's name,
+// stay in the inbox.
 async function autoSaveSlips() {
   if (S.settings.slipAutoSave === false) return 0;
   const names = Line.myNameList(S.settings);
-  if (!names.length) return 0;
   let saved = 0;
   await Line.updateInbox(async inbox => {
     const keep = [];
@@ -182,7 +215,7 @@ function lineSettingsCard() {
   const n = (s.slipInbox || []).length;
   return `<form id="line-form" class="card" autocomplete="off">
     <h2>${Icon('receipt', 'h-ico')} สลิปอัตโนมัติ</h2>
-    <p class="muted small">ส่งรูปสลิปให้บอท LINE หรือใช้คำสั่งลัดบน iPhone แล้วแอปจะดึงยอดมาให้ วิธีตั้งค่าดูในไฟล์ README</p>
+    <p class="muted small">ส่งรูปสลิป หรือส่งต่อข้อความแจ้งเตือนเงินเข้า-ออกจาก LINE ของธนาคาร ให้บอท LINE (หรือใช้คำสั่งลัดบน iPhone) แล้วแอปจะดึงยอดมาให้ วิธีตั้งค่าดูในไฟล์ README</p>
     <label class="field"><span>ที่อยู่เซิร์ฟเวอร์บอท</span><input name="lineUrl" type="url" inputmode="url" placeholder="https://slip-bot.xxxx.workers.dev" value="${U.esc(s.lineUrl)}"></label>
     <label class="field"><span>รหัสเชื่อมต่อ (SYNC_KEY)</span><input name="lineKey" type="password" value="${U.esc(s.lineKey)}"></label>
     <label class="field"><span>ชื่อบัญชีของฉัน ตามที่ขึ้นในสลิป</span><input name="myNames" placeholder="เช่น สมชาย ใจดี, SOMCHAI JAIDEE" value="${U.esc(s.myNames)}"></label>
@@ -241,8 +274,10 @@ function openSlipInbox() {
         ${hint[it.kind] ? `<p class="note">${hint[it.kind]}</p>` : ''}
         <div class="slip-amount"><span>฿</span><input inputmode="decimal" value="${U.esc(String(s.amount))}" aria-label="จำนวนเงิน"></div>
         <div class="slip-meta small">
-          <div><span class="muted">จาก</span> ${U.esc(s.sender_name || '-')}</div>
-          <div><span class="muted">ถึง</span> ${U.esc(s.receiver_name || '-')}</div>
+          ${Line.isNotice(s)
+            ? `<div><b>${s.direction === 'in' ? 'แจ้งเตือนเงินเข้า' : 'แจ้งเตือนเงินออก'}</b>${s.sender_name || s.receiver_name ? ` · ${U.esc(s.sender_name || s.receiver_name)}` : ''}</div>`
+            : `<div><span class="muted">จาก</span> ${U.esc(s.sender_name || '-')}</div>
+          <div><span class="muted">ถึง</span> ${U.esc(s.receiver_name || '-')}</div>`}
           <div class="muted">${U.esc(U.fmtDT(Line.slipTime(s)))}${s.bank ? ` · ${U.esc(s.bank)}` : ''}${s.memo ? ` · ${U.esc(s.memo)}` : ''}</div>
         </div>
         <div class="btn-row">

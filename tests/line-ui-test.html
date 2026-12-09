@@ -124,6 +124,16 @@
       eq('confident slip auto-saved', auto && [auto.type, auto.amount, auto.note, auto.source], ['expense', 8950, 'ร้านกาแฟ', 'line-auto']);
       eq('unsure slip waits', (await DB.getSettings()).slipInbox.map(x => x.id), ['e']);
 
+      // A forwarded bank notice says in/out itself and is saved straight away; the slip for the same transfer is then skipped
+      served.push({ id: 'n1', receivedAt: Date.now(), is_slip: true, amount: 250, datetime: '2026-12-02T09:00', sender_name: '', receiver_name: '', bank: 'SCB', ref: '', memo: '', direction: 'in' });
+      await syncSlips();
+      const nt = (await DB.getAll('transactions')).find(t => t.slipKey === 'line:n1');
+      eq('notice auto-saved as income', nt && [nt.type, nt.amount, nt.note, nt.fromNotice], ['income', 25000, 'เงินเข้า · SCB', true]);
+      served.push({ id: 'f', receivedAt: Date.now(), is_slip: true, amount: 250, datetime: '2026-12-02T09:04', sender_name: 'นาง มาลี สุขใจ', receiver_name: 'นาย สมชาย ใ', bank: 'SCB', ref: 'R6', memo: '' });
+      eq('slip for the same transfer skipped', await Line.sync(S.settings), 0);
+      eq('saved once', (await DB.getAll('transactions')).filter(t => t.amount === 25000).length, 1);
+      eq('inbox unchanged', (await DB.getSettings()).slipInbox.map(x => x.id), ['e']);
+
       // Old data: a transaction that only had a category keeps the category name as its text
       eq('old category kept as text', [(await DB.get('transactions', 901)).note, (await DB.get('transactions', 902)).note], ['อาหาร', 'ก๋วยเตี๋ยว']);
 

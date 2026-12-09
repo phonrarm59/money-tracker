@@ -4,6 +4,8 @@
 // you send a slip image to your LINE Official Account -> LINE calls POST /webhook ->
 // this worker downloads the image, has a free Workers AI vision model read it, keeps the result in KV and replies
 // in LINE. The app then calls GET /slips to pull new slips and POST /ack to delete them here.
+// Text works too: a bank's money-in/out notification (e.g. from SCB Connect or Krungthai Connext in LINE)
+// forwarded or pasted to the bot, or posted as text/plain to /upload, is read the same way and marked in/out.
 // The app also keeps a backup of all its data here (POST /backup, GET /backup, GET /backups), in the same KV.
 //
 // Settings (Cloudflare dashboard -> Worker -> Settings -> Variables and Secrets):
@@ -39,6 +41,39 @@ const SYSTEM_PROMPT = `You read Thai bank transfer and payment slips (K PLUS, SC
 - memo: the note written by the payer, or "" if there is none.
 
 Reply with one JSON object with exactly these keys: is_slip, amount, datetime, sender_name, receiver_name, bank, ref, memo. No other text.`;
+
+// For forwarded bank notifications (text). The amount must never be the balance.
+const NOTICE_PROMPT = `You read Thai bank account notifications for a personal budgeting app: messages from bank LINE accounts (SCB Connect, Krungthai Connext, K PLUS, Bangkok Bank and similar) and bank SMS alerts, forwarded by the account owner. Decide whether the message reports money moving into or out of the owner's account.
+
+- is_notice: true only when the message reports a completed incoming or outgoing transfer, payment, deposit or withdrawal on the owner's account. For anything else (promotions, OTP codes, balance checks, chat) set it to false, amount to 0 and every text field to "".
+- direction: "in" when money came into the owner's account (เงินเข้า, รับโอน, โอนเข้า, ฝาก, received). "out" when money left it (เงินออก, โอนออก, จ่าย, ชำระ, ถอน, paid, withdrawal). "" when unclear.
+- amount: the amount of this transaction, in baht, as a number. Never the balance: ignore amounts labelled คงเหลือ, ยอดคงเหลือ, ยอดเงินที่ใช้ได้, available balance or balance.
+- datetime: the transaction date and time as YYYY-MM-DDTHH:MM in Thai local time. Convert Buddhist-era years (2569, or a short 69) to Gregorian by subtracting 543. Use "" if no date is shown.
+- counterparty: the name of the other person, shop or account if shown, exactly as printed; otherwise "".
+- bank: the bank, from the message or its sender.
+- ref: the transaction reference number, or "" if there is none.
+- memo: a note attached to the transaction, or "".
+
+Reply with one JSON object with exactly these keys: is_notice, direction, amount, datetime, counterparty, bank, ref, memo. No other text.`;
+
+const NOTICE_SCHEMA = {
+  type: 'object',
+  properties: {
+    is_notice: { type: 'boolean' },
+    direction: { type: 'string', enum: ['in', 'out', ''] },
+    amount: { type: 'number' },
+    datetime: { type: 'string' },
+    counterparty: { type: 'string' },
+    bank: { type: 'string' },
+    ref: { type: 'string' },
+    memo: { type: 'string' },
+  },
+  required: ['is_notice', 'direction', 'amount', 'datetime', 'counterparty', 'bank', 'ref', 'memo'],
+  additionalProperties: false,
+};
+
+const MAX_NOTICE_CHARS = 2000;
+const HELP_TEXT = 'ส่งรูปสลิปโอนเงิน หรือส่งต่อข้อความแจ้งเตือนเงินเข้า-ออกจากธนาคารมาได้เลย บอทจะอ่านยอดแล้วส่งเข้าแอปให้';
 
 const SLIP_SCHEMA = {
   type: 'object',
@@ -104,9 +139,18 @@ async function handleEvent(ev, env) {
   }
   if (userId !== env.OWNER_USER_ID) return; // only the owner's slips are read (the free allowance is shared)
 
-  if (msg.type !== 'image') {
-    return reply(env, ev.replyToken, 'ส่งรูปสลิปโอนเงินมาได้เลย บอทจะอ่านยอดแล้วส่งเข้าแอปให้');
+  if (msg.type === 'text') {
+    if (await env.SLIPS.get(`slip:${msg.id}`)) return; // LINE redelivered an event we already handled
+    let result;
+    try {
+      result = await processNotice(env, msg.text, msg.id, ev.timestamp || Date.now(), () => showLoading(env, userId));
+    } catch (err) {
+      console.error('LINE text failed', err);
+      result = { text: 'อ่านข้อความไม่สำเร็จ ลองส่งใหม่อีกครั้ง' };
+    }
+    return reply(env, ev.replyToken, result.text);
   }
+  if (msg.type !== 'image') return reply(env, ev.replyToken, HELP_TEXT);
   if (await env.SLIPS.get(`slip:${msg.id}`)) return; // LINE redelivered an event we already handled
 
   await showLoading(env, userId);
@@ -162,13 +206,77 @@ async function processImage(env, bytes, type, id, receivedAt) {
   return { status: 'saved', text: lines.filter(Boolean).join('\n') };
 }
 
-// POST /upload with the image as the raw request body, for the iPhone Shortcut.
+// Bank notification text -> stored like a slip, with direction 'in' or 'out'. Returns { status, text }.
+async function processNotice(env, message, id, receivedAt, beforeRead = () => {}) {
+  const body = String(message || '').trim().slice(0, MAX_NOTICE_CHARS);
+  // Without a single digit there is no amount: chat like "hi" gets the help text without using the AI allowance
+  if (!/\d/.test(body)) return { status: 'not_notice', text: HELP_TEXT };
+
+  // The same message forwarded twice is not read twice
+  const hash = await sha256Hex(enc(body));
+  if (await env.SLIPS.get(`txt:${hash}`)) return { status: 'duplicate', text: 'ข้อความนี้ส่งมาแล้ว' };
+
+  await beforeRead();
+  let n;
+  try {
+    n = normalizeNotice(await runModel(env, {
+      messages: [
+        { role: 'system', content: NOTICE_PROMPT },
+        { role: 'user', content: `Read this bank notification. Reply with only the JSON object.\n\n${body}` },
+      ],
+      max_completion_tokens: 384,
+      temperature: 0,
+      chat_template_kwargs: { enable_thinking: false },
+    }, NOTICE_SCHEMA, 'notice'));
+  } catch (err) {
+    console.error('notice read failed', err);
+    if (isQuotaError(err)) return { status: 'quota', text: 'วันนี้ใช้โควตาอ่านฟรีหมดแล้ว ส่งข้อความนี้ใหม่หลัง 7 โมงเช้า' };
+    return { status: 'error', text: 'อ่านข้อความไม่สำเร็จ ลองส่งใหม่อีกครั้ง' };
+  }
+  await env.SLIPS.put(`txt:${hash}`, '1', { expirationTtl: REF_TTL });
+
+  if (!n.is_notice || !(n.amount > 0)) {
+    return { status: 'not_notice', text: `ข้อความนี้ไม่น่าจะเป็นแจ้งเตือนเงินเข้า-ออก จึงไม่ได้บันทึก\n\n${HELP_TEXT}` };
+  }
+  const ref = n.ref.trim();
+  if (ref && (await env.SLIPS.get(`ref:${ref}`))) {
+    return { status: 'duplicate', text: `รายการนี้ส่งมาแล้ว (เลขอ้างอิง ${ref}) จึงไม่บันทึกซ้ำ` };
+  }
+
+  // Same shape as a slip, so the app handles both alike; the counterparty goes on the side that is not the owner
+  const record = {
+    id, receivedAt, is_slip: true, amount: n.amount, datetime: n.datetime,
+    sender_name: n.direction === 'in' ? n.counterparty : '',
+    receiver_name: n.direction === 'out' ? n.counterparty : '',
+    bank: n.bank, ref, memo: n.memo, direction: n.direction,
+  };
+  await env.SLIPS.put(`slip:${id}`, JSON.stringify(record), { expirationTtl: SLIP_TTL });
+  if (ref) await env.SLIPS.put(`ref:${ref}`, '1', { expirationTtl: REF_TTL });
+
+  const lines = [
+    `${n.direction === 'in' ? 'รับแจ้งเงินเข้า' : 'รับแจ้งเงินออก'} ฿${n.amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`,
+    n.counterparty && `${n.direction === 'in' ? 'จาก' : 'ถึง'}: ${n.counterparty}`,
+    n.bank && `ธนาคาร: ${n.bank}`,
+    n.datetime && `เวลา: ${n.datetime.replace('T', ' ')}`,
+  ];
+  return { status: 'saved', text: lines.filter(Boolean).join('\n') };
+}
+
+// POST /upload, for the iPhone Shortcut: an image (raw body) is read as a slip; text/plain (e.g. a bank SMS
+// passed on by a Shortcut automation) is read as a bank notification.
 // Answers in plain text so the Shortcut can show it as a notification.
 async function upload(request, env) {
   if (!authorized(request, env)) return text('รหัสเชื่อมต่อไม่ถูกต้อง', 401);
+  const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (type.startsWith('text/')) {
+    const message = (await request.text()).trim();
+    if (!message) return text('ไม่ได้แนบข้อความมา', 400);
+    const id = 'tx-' + (await sha256Hex(enc(message))).slice(0, 24);
+    const result = await processNotice(env, message, id, Date.now());
+    return text(result.text, 200, { 'X-Slip-Status': result.status });
+  }
   const bytes = new Uint8Array(await request.arrayBuffer());
   if (!bytes.length) return text('ไม่ได้แนบรูปมา', 400);
-  const type = (request.headers.get('content-type') || '').split(';')[0];
   const id = 'up-' + (await sha256Hex(bytes)).slice(0, 24);
   const result = await processImage(env, bytes, type.startsWith('image/') ? type : 'image/jpeg', id, Date.now());
   return text(result.text, 200, { 'X-Slip-Status': result.status });
@@ -229,25 +337,30 @@ async function readSlip(env, bytes, mediaType) {
     // and turning it off is the main speed-up.
     chat_template_kwargs: { enable_thinking: false },
   };
+  return normalizeSlip(await runModel(env, input, SLIP_SCHEMA, 'slip'));
+}
+
+// Asks the model for JSON matching schema and returns the parsed object.
+async function runModel(env, input, schema, name) {
   const started = Date.now();
-  let out, jsonMode = !jsonModeBroken;
+  let out, jsonMode = !jsonModeBroken[name];
   try {
-    out = await env.AI.run(MODEL, jsonMode ? { ...input, response_format: { type: 'json_schema', json_schema: { name: 'slip', schema: SLIP_SCHEMA } } } : input);
+    out = await env.AI.run(MODEL, jsonMode ? { ...input, response_format: { type: 'json_schema', json_schema: { name, schema } } } : input);
   } catch (err) {
     if (isQuotaError(err) || !jsonMode) throw err;
-    // JSON mode is not guaranteed on vision models; the prompt alone also asks for JSON.
-    // Remember the failure so later slips skip straight to the plain request instead of waiting twice.
+    // JSON mode is not guaranteed (least of all on vision input); the prompt alone also asks for JSON.
+    // Remember the failure so later requests skip straight to the plain request instead of waiting twice.
     console.warn('JSON mode failed, retrying without it', err);
-    jsonModeBroken = true;
+    jsonModeBroken[name] = true;
     jsonMode = false;
     out = await env.AI.run(MODEL, input);
   }
   // Shows in the Worker's logs: how long reading took and how many tokens it used.
-  console.log('slip read', { ms: Date.now() - started, jsonMode, usage: out && out.usage });
-  return normalizeSlip(parseJsonLoose(modelText(out)));
+  console.log(`${name} read`, { ms: Date.now() - started, jsonMode, usage: out && out.usage });
+  return parseJsonLoose(modelText(out));
 }
 
-let jsonModeBroken = false; // lasts while this Worker instance stays warm
+const jsonModeBroken = { slip: false, notice: false }; // lasts while this Worker instance stays warm
 
 function isQuotaError(err) {
   return /neuron|quota|limit|429|4006/i.test(String(err && (err.message || err)));
@@ -280,6 +393,22 @@ function normalizeSlip(s) {
     datetime: String(s.datetime || ''),
     sender_name: String(s.sender_name || ''),
     receiver_name: String(s.receiver_name || ''),
+    bank: String(s.bank || ''),
+    ref: String(s.ref || ''),
+    memo: String(s.memo || ''),
+  };
+}
+
+function normalizeNotice(s) {
+  const amount = Number(String(s.amount ?? '').replace(/[^\d.]/g, ''));
+  const direction = s.direction === 'in' || s.direction === 'out' ? s.direction : '';
+  return {
+    // Without a direction the app could not tell income from expense, so it is not kept
+    is_notice: (s.is_notice === true || s.is_notice === 'true') && Boolean(direction),
+    direction,
+    amount: Math.round(amount * 100) / 100 || 0,
+    datetime: String(s.datetime || ''),
+    counterparty: String(s.counterparty || ''),
     bank: String(s.bank || ''),
     ref: String(s.ref || ''),
     memo: String(s.memo || ''),

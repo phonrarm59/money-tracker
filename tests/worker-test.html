@@ -161,6 +161,51 @@ r = await up([7, 7]);
 eq('non-slip photo not re-read', [r.headers.get('X-Slip-Status'), calls.ai.length - n], ['duplicate', 0]);
 eq('empty upload', (await up([])).status, 400);
 
+// ---------- forwarded bank notifications (text) ----------
+const NOTICE = { is_notice: true, direction: 'in', amount: 500, datetime: '2026-12-09T18:56', counterparty: 'นาง มาลี สุขใจ', bank: 'SCB', ref: '', memo: '' };
+const txt = (id, text, userId = 'Uowner') => ({ type: 'message', replyToken: 'r' + id, timestamp: 1765090000000, source: { type: 'user', userId }, message: { type: 'text', id, text } });
+let aiBefore = calls.ai.length;
+await send([txt('t0', 'สวัสดีครับ')]);
+eq('chat without numbers: help, no AI', [calls.replies.pop().includes('ส่งต่อข้อความแจ้งเตือน'), calls.ai.length - aiBefore], [true, 0]);
+
+aiAnswer = answer(NOTICE);
+await send([txt('t1', 'SCB Connect: เงินเข้า 500.00 บาท เข้าบัญชี x1234 จาก นาง มาลี สุขใจ 09/12/69 18:56 คงเหลือ 12,345.67 บาท')]);
+const nreq = calls.ai.at(-1);
+eq('notice: text sent, notice schema', [nreq.input.messages[1].content.includes('เงินเข้า 500.00'), nreq.input.response_format.json_schema.name], [true, 'notice']);
+eq('notice prompt warns about balance', nreq.input.messages[0].content.includes('Never the balance'), true);
+const n1 = JSON.parse(env.SLIPS.m.get('slip:t1'));
+eq('notice stored like a slip, marked in', [n1.amount, n1.direction, n1.sender_name, n1.receiver_name, n1.bank], [500, 'in', 'นาง มาลี สุขใจ', '', 'SCB']);
+eq('notice reply', calls.replies.pop().split('\n')[0], 'รับแจ้งเงินเข้า ฿500');
+
+aiBefore = calls.ai.length;
+await send([txt('t2', 'SCB Connect: เงินเข้า 500.00 บาท เข้าบัญชี x1234 จาก นาง มาลี สุขใจ 09/12/69 18:56 คงเหลือ 12,345.67 บาท')]);
+eq('same text forwarded again: not read twice', [calls.replies.pop(), calls.ai.length - aiBefore, env.SLIPS.m.has('slip:t2')], ['ข้อความนี้ส่งมาแล้ว', 0, false]);
+
+aiAnswer = answer({ ...NOTICE, direction: 'out', amount: 89, counterparty: '7-ELEVEN' });
+await send([txt('t3', 'Krungthai: โอนเงินออก 89.00 บ. ไปยัง 7-ELEVEN 09/12/69 19:10')]);
+eq('money out', [JSON.parse(env.SLIPS.m.get('slip:t3')).direction, JSON.parse(env.SLIPS.m.get('slip:t3')).receiver_name], ['out', '7-ELEVEN']);
+calls.replies.pop();
+
+aiAnswer = answer({ ...NOTICE, direction: '', amount: 300 });
+await send([txt('t4', 'ยอดเงินคงเหลือ 300 บาท')]);
+eq('no direction: not stored', [env.SLIPS.m.has('slip:t4'), calls.replies.pop().includes('ไม่น่าจะเป็นแจ้งเตือน')], [false, true]);
+aiAnswer = answer({ ...NOTICE, is_notice: false, amount: 0, direction: '' });
+await send([txt('t5', 'รหัส OTP 123456 ห้ามบอกผู้อื่น')]);
+eq('OTP: not stored', env.SLIPS.m.has('slip:t5'), false);
+calls.replies.pop();
+const repliesBefore = calls.replies.length;
+await send([txt('t6', 'โอนเข้า 1,000', 'Ustranger')]);
+eq('stranger text ignored', [env.SLIPS.m.has('slip:t6'), calls.replies.length - repliesBefore], [false, 0]);
+
+aiAnswer = answer({ ...NOTICE, amount: 250, ref: 'SMS1' });
+const upText2 = (body, key = 'sync-123') => worker.fetch(new Request('https://bot.test/upload', { method: 'POST', body, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'text/plain; charset=utf-8' } }), env, {});
+r = await upText2('KTB เงินเข้า 250.00 บาท');
+eq('text upload (SMS) read as notice', [r.headers.get('X-Slip-Status'), (await r.text()).split('\n')[0]], ['saved', 'รับแจ้งเงินเข้า ฿250']);
+eq('text upload needs key', (await upText2('x 1', 'wrong')).status, 401);
+eq('empty text upload', (await upText2('   ')).status, 400);
+const pulled = (await (await app('/slips')).json()).slips.filter(x => x.direction).map(x => [x.direction, x.amount]);
+eq('app gets notices', pulled, [['in', 500], ['out', 89], ['in', 250]]);
+
 // ---------- cloud backup ----------
 const realNow = Date.now;
 let clock = Date.UTC(2026, 11, 9, 3, 0); // 10:00 in Thailand

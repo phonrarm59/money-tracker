@@ -283,7 +283,7 @@ function listBody(txs, q) {
 
 function txRow(t, withDate = false) {
   const inc = t.type === 'income';
-  const sub = [inc ? 'รายรับ' : 'รายจ่าย', t.source ? 'จากสลิป' : ''].filter(Boolean).join(' · ');
+  const sub = [inc ? 'รายรับ' : 'รายจ่าย', t.source ? (t.fromNotice ? 'จากแจ้งเตือน' : 'จากสลิป') : ''].filter(Boolean).join(' · ');
   return `<li><button class="tx" data-act="edit-tx" data-id="${t.id}">
     <span class="tx-icon ${inc ? 'in' : 'out'}">${Icon(inc ? 'up' : 'down')}</span>
     <span class="tx-main"><span class="tx-cat">${U.esc(txLabel(t))}</span><span class="tx-note">${sub}</span></span>
@@ -372,7 +372,7 @@ async function viewSettings() {
     <p class="muted small mt-16">ลบทุกอย่าง รวมการตั้งค่าสลิปและรหัสเชื่อมต่อ (ต้องกรอกใหม่)</p>
     <button class="btn danger block" data-act="wipe">ลบข้อมูลทั้งหมด</button>
   </section>
-  <p class="muted small center">เวอร์ชัน 1.8</p>`;
+  <p class="muted small center">เวอร์ชัน 1.9</p>`;
 }
 
 async function saveCycleSettings(form) {

@@ -42,6 +42,27 @@ eq('Buddhist year fixed', fmt(Line.slipTime({ datetime: '2569-12-07T14:05', rece
 eq('no date -> received time', Line.slipTime({ datetime: '', receivedAt: 1234 }), 1234);
 eq('bad date -> received time', Line.slipTime({ datetime: '7 ธ.ค.', receivedAt: 99 }), 99);
 
+eq('notice in -> income without names', Line.classify({ direction: 'in', sender_name: '', receiver_name: '' }, []), 'income');
+eq('notice out -> expense', Line.classify({ direction: 'out', sender_name: '', receiver_name: '' }, me), 'expense');
+eq('isNotice', [Line.isNotice({ direction: 'in' }), Line.isNotice({ direction: '' }), Line.isNotice({})], [true, false, false]);
+
+// A notice and a slip (or a typed entry) for the same transfer
+const T = new Date(2026, 11, 9, 18, 0).getTime();
+const at = min => `2026-12-09T18:${U.pad(min)}`;
+const pool = xs => xs.map(x => ({ info: Line.twinInfo(x) }));
+const savedSlipTx = { type: 'expense', amount: 8900, date: T, slipKey: 'ref:A', createdAt: 1 };
+const typedTx = { type: 'expense', amount: 4500, date: T + 5 * 60000, note: 'กาแฟ', createdAt: 1 };
+eq('twin info of a server slip', Line.twinInfo({ amount: 89, datetime: at(0), receivedAt: 0 }), { notice: false, amount: 8900, time: T });
+eq('twin info of a saved notice', Line.twinInfo({ amount: 8900, date: T, fromNotice: true, slipKey: 'line:x', createdAt: 1 }).notice, true);
+eq('notice matches saved slip', Boolean(Line.findTwin(Line.twinInfo({ direction: 'out', amount: 89, datetime: at(10), receivedAt: 0 }), pool([savedSlipTx]))), true);
+eq('notice matches typed entry', Boolean(Line.findTwin(Line.twinInfo({ direction: 'out', amount: 45, datetime: at(0), receivedAt: 0 }), pool([typedTx]))), true);
+eq('too far apart: no match', Boolean(Line.findTwin(Line.twinInfo({ direction: 'out', amount: 89, datetime: at(20), receivedAt: 0 }), pool([savedSlipTx]))), false);
+eq('different amount: no match', Boolean(Line.findTwin(Line.twinInfo({ direction: 'out', amount: 90, datetime: at(0), receivedAt: 0 }), pool([savedSlipTx]))), false);
+eq('two slips never match each other', Boolean(Line.findTwin(Line.twinInfo({ amount: 89, datetime: at(0), receivedAt: 0 }), pool([savedSlipTx]))), false);
+const p2 = pool([savedSlipTx]);
+Line.findTwin(Line.twinInfo({ direction: 'out', amount: 89, datetime: at(0), receivedAt: 0 }), p2).used = true;
+eq('each entry matches once', Boolean(Line.findTwin(Line.twinInfo({ direction: 'out', amount: 89, datetime: at(1), receivedAt: 0 }), p2)), false);
+
 eq('key by ref', Line.slipKey({ id: '1', ref: 'ABC' }), 'ref:ABC');
 eq('key by message id', Line.slipKey({ id: '1', ref: '' }), 'line:1');
 
