@@ -595,3 +595,6 @@ main.enter > *:nth-child(n+5) { animation-delay: 0.12s; }
 .mood-balance-num.over { color: #fff1f2; }
 .mood-balance-sub { font-size: 0.8rem; opacity: 0.9; }
 .mood-balance-sub a { color: #fff; font-weight: 700; }
+/* This cycle's entries under him, grouped by day like the list tab */
+.mood-history-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 4px 4px 12px; }
+.mood-history-head h2 { margin: 0; display: flex; align-items: center; gap: 10px; }

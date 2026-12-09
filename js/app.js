@@ -274,7 +274,7 @@ function moodFor(left) {
 }
 
 async function viewMood() {
-  const { spent, income, budget, left } = await cycleTotals(S.cycle);
+  const { txs, spent, income, budget, left } = await cycleTotals(S.cycle);
   const m = left == null ? MOODS[2] : moodFor(left);
   const label = left == null ? 'ยังไม่ตั้งงบ' : left < 0 ? 'เกินงบไปแล้ว' : 'ใช้ได้อีก';
   const amount = left == null ? U.baht(spent) : U.baht(Math.abs(left));
@@ -292,7 +292,12 @@ async function viewMood() {
         <div class="mood-balance-num ${left != null && left < 0 ? 'over' : ''}">${amount}</div>
         <div class="mood-balance-sub">${sub}</div>
       </div>
-    </section>`;
+    </section>
+    <div class="mood-history-head">
+      <h2>${Icon('history', 'h-ico')} ประวัติรายการเงิน</h2>
+      ${txs.length ? '<span class="muted small">แตะเพื่อแก้หรือลบ</span>' : ''}
+    </div>
+    ${listBody([...txs].sort((a, b) => b.date - a.date), '')}`;
 }
 
 // ---------- list ----------

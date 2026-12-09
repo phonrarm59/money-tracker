@@ -143,11 +143,17 @@
         ['ecstatic', 'ecstatic', 'happy', 'happy', 'neutral', 'neutral', 'sad', 'sad', 'miserable', 'miserable', 'miserable']);
       location.hash = '#mood';
       const stage = await until(() => document.querySelector('#mood-stage'));
-      const { left } = await cycleTotals(S.cycle);
+      const { left, txs: moodTxs } = await cycleTotals(S.cycle);
       eq('mood tab: balance card shows the money left', document.querySelector('.mood-balance-num').textContent, U.baht(Math.abs(left)));
       eq('mood tab: pose matches the money left', S.mood.mood, moodFor(left).key);
       eq('mood tab: no speech bubble or pose picker', [document.querySelector('.mood-bubble'), document.querySelector('[data-act="mood-preview"]')], [null, null]);
       eq('mood tab: no add button', getComputedStyle(document.querySelector('#fab')).display, 'none');
+      const histRows = [...document.querySelectorAll('#view [data-act="edit-tx"]')];
+      eq('mood tab: history lists the cycle newest first', histRows.map(r => +r.dataset.id), [...moodTxs].sort((x, y) => y.date - x.date).map(t => t.id));
+      histRows[0].click();
+      eq('mood tab: tap a row to edit it', Boolean(await until(() => document.querySelector('#tx-form'))), true);
+      document.querySelector('[data-act="close-sheet"]').click();
+      await until(() => document.querySelector('#sheet-root').hidden);
       eq('mood scene loads (or shows the emoji fallback)', Boolean(await until(() => stage.matches('.mood-ready, .mood-failed'), 15000)), true);
 
       // Home: no category sections, latest entries can be tapped to edit
