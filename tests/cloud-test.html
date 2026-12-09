@@ -61,6 +61,7 @@
   <script src="../js/charts.js"></script>
   <script src="../js/line.js"></script>
   <script src="../js/cloud.js"></script>
+  <script src="../js/mood.js"></script>
   <script src="../js/app.js"></script>
   <!-- A module with top-level await holds back the load event until the checks finish -->
   <script type="module">
@@ -83,7 +84,7 @@
     window.confirm = msg => { asked.push(msg); return true; };
 
     try {
-      await until(() => document.querySelector('.stat-value'));
+      await until(() => document.querySelector('.mood-balance'));
 
       // ---------- this phone uploads ----------
       eq('first upload', await Cloud.backup({ quiet: true }), 'saved');

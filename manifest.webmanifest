@@ -3,7 +3,7 @@
   "short_name": "งบรายเดือน",
   "description": "ควบคุมการใช้เงินในแต่ละรอบเงินเดือน",
   "lang": "th",
-  "start_url": "./#home",
+  "start_url": "./#mood",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",

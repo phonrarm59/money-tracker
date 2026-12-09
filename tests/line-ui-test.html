@@ -75,7 +75,9 @@
     window.addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
 
     await (async () => {
-      eq('banner after sync', Boolean(await until(() => document.querySelector('.slip-banner'))), true);
+      await until(() => document.querySelector('#tabs a.on'));
+      eq('app opens on the mood tab', [S.view, location.hash, document.querySelector('#tabs a.on').dataset.view], ['mood', '#mood', 'mood']);
+      eq('banner after sync (on the mood tab too)', Boolean(await until(() => document.querySelector('.slip-banner'))), true);
       eq('all slips acked', acked, ['a', 'b', 'c']);
       eq('inbox kept locally', S.settings.slipInbox.length, 3);
 
@@ -107,7 +109,8 @@
       eq('inbox empty', (await DB.getSettings()).slipInbox, []);
       await until(() => !document.querySelector('.slip-banner'));
       eq('banner gone', Boolean(document.querySelector('.slip-banner')), false);
-      eq('home shows income', document.querySelector('.stat-value.income').textContent, '฿5,000');
+      location.hash = '#home';
+      eq('home shows income', (await until(() => document.querySelector('.stat-value.income')))?.textContent, '฿5,000');
 
       // A slip that was already saved is sent again: it must be ignored
       served.push({ ...served[0], id: 'a2' });

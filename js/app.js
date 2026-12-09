@@ -283,7 +283,8 @@ async function viewMood() {
   const sub = left == null
     ? `ใช้ไปแล้ว ${U.baht(spent)} · <a href="#budget">ตั้งงบ</a> เพื่อให้เขารู้ว่าเหลือเท่าไร`
     : `งบ ${U.baht(budget)}${income ? ` + รายรับ ${U.baht(income)}` : ''} − ใช้ไป ${U.baht(spent)}`;
-  return `<section class="mood-card">
+  // The app opens here, so slips that wait for a decision show here too
+  return slipBanner() + `<section class="mood-card">
       <div id="mood-stage" class="mood-stage">
         <div class="mood-loading muted small">กำลังโหลดตัวละคร…</div>
       </div>
@@ -616,7 +617,7 @@ function toast(msg) {
 
 function route() {
   const v = location.hash.replace('#', '');
-  S.view = VIEWS.includes(v) ? v : 'home';
+  S.view = VIEWS.includes(v) ? v : 'mood';
   closeSheet();
   window.scrollTo(0, 0);
   // Animate the new screen in, but not later re-renders of the same screen
@@ -721,6 +722,10 @@ async function boot() {
   Cloud.init();
   renderTabs();
   bindGlobal();
+  // Opening the app starts on the mood tab. Installed iPhones keep the old start address (#home), so it is changed here too;
+  // an address for another tab (list, budget, settings) still opens that tab.
+  const first = location.hash.replace('#', '');
+  if (first === 'home' || !VIEWS.includes(first)) history.replaceState(null, '', '#mood');
   route();
   syncSlips({ quiet: true });
 
