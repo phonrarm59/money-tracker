@@ -34,6 +34,14 @@ const Mood = (() => {
     tear: 0x60a5fa, cloud: 0x94a3b8, coin: 0xfbbf24, ground: 0xffe4e6,
   };
 
+  // Colours that follow the app's theme (html data-theme): his clothes, the ground and the phone screen
+  function themed() {
+    if (document.documentElement.dataset.theme === 'fighter') {
+      return { shirt: 0xf97316, shirtDark: 0x1d4ed8, pants: 0x1e3a8a, ground: 0xf5deb3, screen: ['#1d4ed8', '#172554'] };
+    }
+    return { shirt: COLORS.shirt, shirtDark: COLORS.shirtDark, pants: COLORS.pants, ground: COLORS.ground, screen: ['#ef4444', '#9f1239'] };
+  }
+
   // ---------- building the scene ----------
 
   function mat(color, extra = {}) {
@@ -80,8 +88,9 @@ const Mood = (() => {
     const W = c.width, H = c.height;
     g.clearRect(0, 0, W, H);
     const bg = g.createLinearGradient(0, 0, W, H);
-    bg.addColorStop(0, '#ef4444');
-    bg.addColorStop(1, '#9f1239');
+    const [from, to] = themed().screen;
+    bg.addColorStop(0, from);
+    bg.addColorStop(1, to);
     g.fillStyle = bg;
     g.fillRect(0, 0, W, H);
     g.fillStyle = 'rgba(255,255,255,0.12)';
@@ -121,13 +130,14 @@ const Mood = (() => {
     scene.add(rim);
 
     const skin = mat(COLORS.skin);
-    const shirt = mat(COLORS.shirt);
-    const pants = mat(COLORS.pants);
+    const look = themed();
+    const shirt = mat(look.shirt);
+    const pants = mat(look.pants);
     const shoe = mat(COLORS.shoe);
     const dark = mat(COLORS.hair, { roughness: 0.8 });
 
     // Ground: a soft disc and a shadow that shrinks while he is in the air
-    const ground = mesh(new T.CircleGeometry(1.5, 48), mat(COLORS.ground, { roughness: 1 }));
+    const ground = mesh(new T.CircleGeometry(1.5, 48), mat(look.ground, { roughness: 1 }));
     ground.rotation.x = -Math.PI / 2;
     scene.add(ground);
     const shadow = mesh(new T.CircleGeometry(0.55, 32), new T.MeshBasicMaterial({ color: 0x7f1d1d, transparent: true, opacity: 0.16 }), 0, 0.005, 0);
@@ -142,7 +152,7 @@ const Mood = (() => {
     const torso = mesh(capsule(0.3, 0.42), shirt, 0, 0.42, 0);
     torso.scale.set(1, 1, 0.78);
     spine.add(torso);
-    const collar = mesh(new T.TorusGeometry(0.15, 0.03, 8, 24), mat(COLORS.shirtDark), 0, 0.79, 0);
+    const collar = mesh(new T.TorusGeometry(0.15, 0.03, 8, 24), mat(look.shirtDark), 0, 0.79, 0);
     collar.rotation.x = Math.PI / 2;
     spine.add(collar);
     const armR = arm(spine, 0.4, shirt, skin); // +x side
@@ -228,6 +238,7 @@ const Mood = (() => {
       renderer, scene, camera, rig, body, spine, neck, head, armR, armL, legs, phone, screenCanvas, screenTex,
       eyes, happyEyes, brows, smile, frown, flat, open, blush, tears, cloud, drops, coins, shadow,
       cur: null, clock: new T.Clock(), spin: 0, spinVel: 0, dragging: false,
+      mats: { shirt, pants, collar: collar.material, ground: ground.material },
     };
     bindDrag(renderer.domElement);
   }
@@ -1018,6 +1029,15 @@ const Mood = (() => {
     if (ctx) drawScreen();
   }
 
+  // The theme changed: recolour without rebuilding
+  function restyle() {
+    if (!ctx) return;
+    const look = themed();
+    for (const k of ['shirt', 'pants', 'ground']) ctx.mats[k].color.setHex(look[k]);
+    ctx.mats.collar.color.setHex(look.shirtDark);
+    drawScreen();
+  }
+
   // What is on screen, for the test pages
   function figure() {
     if (!ctx || !ctx.fig) return { own: false, clip: null };
@@ -1034,5 +1054,5 @@ const Mood = (() => {
     stage = null;
   }
 
-  return { mount, set, unmount, modelInfo, saveModel, setClip, clearModel, modelBlocked, retryModel, figure, POSE };
+  return { mount, set, unmount, restyle, modelInfo, saveModel, setClip, clearModel, modelBlocked, retryModel, figure, POSE };
 })();

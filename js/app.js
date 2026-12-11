@@ -275,6 +275,32 @@ function moodFor(left) {
   return MOODS.find(m => left / 100 >= m.min);
 }
 
+// Settings: the app's look. Kept in localStorage so index.html can set it before the page draws.
+const THEMES = [
+  { key: 'fighter', name: 'นักสู้', colors: ['#f97316', '#1d4ed8', '#facc15'], bar: '#fff7ed' },
+  { key: 'classic', name: 'แดงขาว', colors: ['#dc2626', '#ffffff', '#1f1a1a'], bar: '#f7f4f4' },
+];
+function currentTheme() {
+  return document.documentElement.dataset.theme === 'classic' ? 'classic' : 'fighter';
+}
+function themeCard() {
+  const cur = currentTheme();
+  return `<section class="card">
+    <h2>${Icon('smile', 'h-ico')} ธีม</h2>
+    <div class="theme-pick">${THEMES.map(t => `<button type="button" data-act="theme" data-theme-key="${t.key}" class="${t.key === cur ? 'on' : ''}" aria-pressed="${t.key === cur}">
+      <span class="theme-swatch">${t.colors.map(c => `<i style="background:${c}"></i>`).join('')}</span>${t.name}</button>`).join('')}</div>
+  </section>`;
+}
+function setTheme(key) {
+  const t = THEMES.find(x => x.key === key) || THEMES[0];
+  try { localStorage.setItem('theme', t.key); } catch { /* private mode: this visit only */ }
+  document.documentElement.dataset.theme = t.key;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = t.bar;
+  Mood.restyle();
+  render();
+}
+
 // Settings: use your own 3D model (.glb) instead of the built-in man; it stays on this device only
 async function characterCard() {
   const m = await Mood.modelInfo().catch(() => null);
@@ -450,6 +476,8 @@ async function viewSettings() {
   ${lineSettingsCard()}
 
   ${cloudCard()}
+
+  ${themeCard()}
 
   ${await characterCard()}
 
@@ -710,6 +738,7 @@ function bindGlobal() {
       'cloud-restore': () => { closeSheet(); openCloudRestore(); },
       'char-pick': () => $('#char-file').click(),
       'char-reset': resetCharacter,
+      theme: () => setTheme(el.dataset.themeKey),
       'char-retry': () => { Mood.retryModel(); location.hash = '#mood'; },
     };
     if (actions[act]) {
