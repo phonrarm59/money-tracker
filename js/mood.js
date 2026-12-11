@@ -366,7 +366,7 @@ const Mood = (() => {
     raf = requestAnimationFrame(frame);
     const c = ctx;
     const dt = Math.min(c.clock.getDelta(), 0.1);
-    const t = c.clock.elapsedTime;
+    const t = typeof state.t === 'number' ? state.t : c.clock.elapsedTime; // state.t: a fixed moment, for checking poses
     if (!c.dragging) {
       c.spinVel *= 0.92;
       c.spin += c.spinVel;
@@ -772,55 +772,122 @@ const Mood = (() => {
     turnWorld(b, tmp.q1.setFromUnitVectors(cur, want));
   }
 
-  // Target pose for a mood at time t; [x, y, z] directions are for its left side (x is mirrored for the right)
+  // Target pose for a mood at time t; [x, y, z] directions are for its left side (x is mirrored for the right).
+  // Each mood has a base motion plus gestures ("beats") that come and go on a loop, so he is never still.
+  const ease = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+  // 0 → 1 → 0 over [a, b], fading in and out over `fade` seconds
+  const beat = (x, a, b, fade = 0.5) => ease(a, a + fade, x) * (1 - ease(b - fade, b, x));
+  function blend(p, g, w) {
+    if (w <= 0) return;
+    for (const k of Object.keys(g)) {
+      p[k] = Array.isArray(g[k]) ? p[k].map((v, i) => v + (g[k][i] - v) * w) : p[k] + (g[k] - p[k]) * w;
+    }
+  }
+
   function figPose(mood, t) {
     const breathe = Math.sin(t * 2) * 0.015;
     const p = {
-      hop: 0, bend: 0.02 + breathe, neckX: 0, neckZ: Math.sin(t * 0.7) * 0.04, clavF: 0, clavD: 0,
+      hop: 0, hipX: 0, twist: 0, roll: 0, spin: 0,
+      bend: 0.02 + breathe, neckX: 0, neckZ: Math.sin(t * 0.7) * 0.04, lookY: 0, clavF: 0, clavD: 0,
       upL: [0.22, -1, 0.03], foreL: [0.12, -1, 0.12], upR: [0.22, -1, 0.03], foreR: [0.12, -1, 0.12], curlL: 0.5, curlR: 0.5,
       thighL: [0.06, -1, 0], shinL: [0.03, -1, -0.02], footL: [0, -0.53, 0.85],
       thighR: [0.06, -1, 0], shinR: [0.03, -1, -0.02], footR: [0, -0.53, 0.85],
     };
     switch (mood) {
-      case 'ecstatic': { // jumping with both fists in the air
+      case 'ecstatic': { // jumping and kicking, a spin in the air, then a victory V
+        const c = t % 7;
         const hop = Math.abs(Math.sin(t * 5));
-        const wave = Math.sin(t * 10) * 0.15;
+        const kick = Math.sin(t * 5);
+        const wave = Math.sin(t * 10) * 0.2;
         Object.assign(p, {
-          hop: hop * 0.22, bend: -0.12, neckX: -0.25, neckZ: Math.sin(t * 5) * 0.1,
+          hop: hop * 0.25, bend: -0.12, neckX: -0.25, neckZ: Math.sin(t * 5) * 0.1, twist: kick * 0.15,
           upL: [0.5, 0.85, 0.15], foreL: [0.35 + wave, 0.95, 0.1], upR: [0.5, 0.85, 0.15], foreR: [0.35 - wave, 0.95, 0.1], curlL: 1.5, curlR: 1.5,
-          thighL: [0.15, -0.9, 0.35 * hop], shinL: [0.1, -1, -0.35 * hop], thighR: [0.15, -0.9, 0.35 * hop], shinR: [0.1, -1, -0.35 * hop],
+          thighL: [0.15, -0.9, 0.45 * Math.max(0, kick)], shinL: [0.1, -1, -0.5 * Math.max(0, kick)],
+          thighR: [0.15, -0.9, 0.45 * Math.max(0, -kick)], shinR: [0.1, -1, -0.5 * Math.max(0, -kick)],
         });
+        // A big jump with a full turn
+        const sp = beat(c, 2.6, 4.4, 0.3);
+        p.spin = ease(2.9, 4.1, c) * Math.PI * 2 * (c < 4.4 ? 1 : 0);
+        blend(p, { hop: 0.42 * Math.sin(Math.PI * ease(2.8, 4.2, c)), thighL: [0.1, -0.7, 0.6], shinL: [0.05, -1, -0.8], thighR: [0.1, -0.7, 0.6], shinR: [0.05, -1, -0.8], twist: 0 }, sp);
+        // Land in a wide stance, arms in a V
+        blend(p, {
+          hop: 0, twist: 0, neckX: -0.35, bend: -0.18,
+          upL: [0.65, 0.75, 0.1], foreL: [0.6, 0.8, 0.05], upR: [0.65, 0.75, 0.1], foreR: [0.6, 0.8, 0.05],
+          thighL: [0.35, -1, 0], shinL: [0.25, -1, 0], thighR: [0.35, -1, 0], shinR: [0.25, -1, 0],
+        }, beat(c, 4.6, 6.6));
         break;
       }
-      case 'happy': { // "yes!": the right fist pumps down
-        const pump = Math.max(0, Math.sin(t * 3.2));
+      case 'happy': { // a bouncy step on the spot, a "yes!" fist pump, then both arms up
+        const c = t % 8;
+        const step = Math.sin(t * 4);
+        const up = s => Math.max(0, s);
         Object.assign(p, {
-          hop: Math.abs(Math.sin(t * 3.2)) * 0.03, neckX: -0.1 + pump * 0.12, bend: -0.03 + pump * 0.06,
-          upR: [0.45, -0.75, 0.5], foreR: [0.1, 0.95 - pump * 0.5, 0.35 + pump * 0.6], curlR: 1.5, curlL: 0.6,
+          hop: Math.abs(step) * 0.05, twist: step * 0.14, roll: step * 0.04, neckX: -0.05 + Math.abs(step) * 0.06, lookY: Math.sin(t * 0.9) * 0.2,
+          upL: [0.25, -0.95, -step * 0.4], foreL: [0.15, -0.5, 0.75], upR: [0.25, -0.95, step * 0.4], foreR: [0.15, -0.5, 0.75], curlL: 1.2, curlR: 1.2,
+          thighL: [0.08, -1, up(step) * 0.5], shinL: [0.05, -1, -up(step) * 0.7],
+          thighR: [0.08, -1, up(-step) * 0.5], shinR: [0.05, -1, -up(-step) * 0.7],
         });
+        const pump = up(Math.sin(t * 6));
+        blend(p, { upR: [0.45, -0.75, 0.5], foreR: [0.1, 0.95 - pump * 0.5, 0.35 + pump * 0.6], curlR: 1.6, neckX: -0.1 + pump * 0.12, twist: -0.2, lookY: 0 }, beat(c, 0.3, 2.8));
+        blend(p, { upL: [0.4, 0.9, 0.1], foreL: [0.3, 1, 0], upR: [0.4, 0.9, 0.1], foreR: [0.3, 1, 0], curlL: 1.6, curlR: 1.6, hop: 0.12 * Math.abs(Math.sin(t * 6)), neckX: -0.3, lookY: 0 }, beat(c, 4.4, 6.6));
         break;
       }
-      case 'sad': // head hanging, shoulders hunched
+      case 'neutral': { // shifting his weight and looking around; hands on hips, a head scratch, a stretch
+        const c = t % 12;
+        const sway = Math.sin(t * 1.1);
+        Object.assign(p, {
+          hipX: sway * 0.04, roll: sway * 0.05, twist: Math.sin(t * 0.55) * 0.08, lookY: Math.sin(t * 0.5) * 0.45,
+          upL: [0.2, -1, 0.03 + Math.sin(t * 1.1) * 0.06], upR: [0.2, -1, 0.03 - Math.sin(t * 1.1) * 0.06],
+          thighL: [0.06, -1, Math.max(0, -sway) * 0.15], shinL: [0.03, -1, -Math.max(0, -sway) * 0.25],
+          thighR: [0.06, -1, Math.max(0, sway) * 0.15], shinR: [0.03, -1, -Math.max(0, sway) * 0.25],
+        });
+        blend(p, { upL: [0.6, -0.7, -0.3], foreL: [-0.55, -0.75, 0.35], upR: [0.6, -0.7, -0.3], foreR: [-0.55, -0.75, 0.35], curlL: 1.2, curlR: 1.2, bend: -0.05 }, beat(c, 0, 2.6));
+        blend(p, { upR: [0.6, 0.55, 0.35], foreR: [-0.5, 0.6, -0.1], curlR: 0.9, neckZ: -0.15, lookY: 0.1, neckX: 0.1 }, beat(c, 3.6, 6.2));
+        blend(p, {
+          upL: [0.25, 1, 0], foreL: [0.1, 1, 0], upR: [0.25, 1, 0], foreR: [0.1, 1, 0], curlL: 0.2, curlR: 0.2,
+          bend: -0.2, neckX: -0.25, lookY: 0, hop: 0.03, hipX: 0, roll: 0,
+        }, beat(c, 7.6, 10.2));
+        break;
+      }
+      case 'sad': { // slumped and swaying; a deep sigh, wiping an eye, kicking at the ground
+        const c = t % 9;
         Object.assign(p, {
           bend: 0.3 + breathe, neckX: 0.55, neckZ: Math.sin(t * 0.8) * 0.08, clavF: 0.25, clavD: 0.15,
+          hipX: Math.sin(t * 0.6) * 0.03, roll: Math.sin(t * 0.6) * 0.04, lookY: Math.sin(t * 0.35) * 0.2,
           upL: [0.08, -1, 0.2], foreL: [0.02, -1, 0.3], upR: [0.08, -1, 0.2], foreR: [0.02, -1, 0.3], curlL: 0.3, curlR: 0.3,
         });
+        const sigh = Math.sin(Math.PI * ease(0.8, 3.2, c));
+        blend(p, { clavD: -0.25, bend: 0.12, neckX: 0.25 }, sigh);
+        blend(p, { upR: [0.3, -0.4, 0.85], foreR: [-0.45, 0.85, 0.25], curlR: 0.6, neckX: 0.4, lookY: 0 }, beat(c, 4, 6.2));
+        const swing = Math.sin(t * 7);
+        blend(p, { thighR: [0.08, -1, 0.25 + swing * 0.2], shinR: [0.05, -1, 0.35 + swing * 0.3], hipX: -0.03 }, beat(c, 6.6, 8.6));
         break;
-      case 'miserable': // on his knees, sobbing
+      }
+      case 'miserable': { // on his knees, shoulders shaking; hands over his face, pounding the ground
+        const c = t % 8;
+        const sob = Math.sin(t * 14) * 0.05;
         Object.assign(p, {
-          bend: 0.45 + Math.sin(t * 6) * 0.03, neckX: 0.5, neckZ: Math.sin(t * 1.3) * 0.08, clavF: 0.3, clavD: 0.2,
+          bend: 0.45 + Math.sin(t * 6) * 0.03, neckX: 0.5, neckZ: Math.sin(t * 1.3) * 0.08, clavF: 0.3, clavD: 0.2 + sob,
           upL: [0.15, -1, 0.35], foreL: [0.05, -0.55, 0.85], upR: [0.15, -1, 0.35], foreR: [0.05, -0.55, 0.85], curlL: 0.4, curlR: 0.4,
           thighL: [0.12, -1, 0.15], shinL: [0.04, -0.12, -1], footL: [0, -0.15, -1],
           thighR: [0.12, -1, 0.15], shinR: [0.04, -0.12, -1], footR: [0, -0.15, -1],
         });
+        blend(p, {
+          upL: [0.2, -0.45, 0.85], foreL: [-0.5, 0.75, 0.45], upR: [0.2, -0.45, 0.85], foreR: [-0.5, 0.75, 0.45],
+          curlL: 0.3, curlR: 0.3, bend: 0.6, neckX: 0.55, clavD: 0.1 + sob * 2,
+        }, beat(c, 0.8, 3.6));
+        const pound = Math.abs(Math.sin(t * 6));
+        blend(p, { upR: [0.25, -0.5, 0.8], foreR: [0.05, -1 + pound * 1.1, 0.4], curlR: 1.6, bend: 0.7, neckX: 0.4 }, beat(c, 4.6, 7));
         break;
+      }
     }
     return p;
   }
 
   function lerpPose(cur, p, k) {
     for (const key of Object.keys(p)) {
-      if (Array.isArray(p[key])) cur[key] = cur[key].map((v, i) => v + (p[key][i] - v) * k);
+      if (key === 'spin') cur.spin = p.spin; // a full turn: not smoothed (it would unwind)
+      else if (Array.isArray(p[key])) cur[key] = cur[key].map((v, i) => v + (p[key][i] - v) * k);
       else cur[key] += (p[key] - cur[key]) * k;
     }
   }
@@ -836,8 +903,13 @@ const Mood = (() => {
     tmp.mq = model.getWorldQuaternion(tmp.mq);
     const X = new T.Vector3(1, 0, 0), Y = new T.Vector3(0, 1, 0), Z = new T.Vector3(0, 0, 1);
     const side = (d, s) => [d[0] * r.side * (s ? -1 : 1), d[1], d[2]];
+    f.holder.rotation.y = q.spin;
+    turn(r.hips, Y, q.twist);
+    turn(r.hips, Z, q.roll * r.side);
     r.spine.forEach(b => turn(b, X, q.bend / r.spine.length));
+    turn(r.spine[r.spine.length - 1], Y, -q.twist * 0.6); // the chest turns back a little against the hips
     turn(r.neck, X, q.neckX);
+    turn(r.head, Y, q.lookY);
     turn(r.head, Z, q.neckZ);
     r.clav.forEach((b, s) => {
       const m = (s ? -1 : 1) * r.side;
@@ -862,6 +934,7 @@ const Mood = (() => {
     const lowest = Math.min(...r.leg.flatMap(l => l.slice(1)).map(local));
     const hips = model.worldToLocal(r.hips.getWorldPosition(tmp.v2));
     hips.y += r.lowest - lowest + q.hop * r.hipH;
+    hips.x += q.hipX * r.hipH * r.side;
     r.hips.position.copy(r.hips.parent.worldToLocal(model.localToWorld(hips)));
     // The rain cloud follows the head (lower when kneeling)
     const head = f.holder.worldToLocal(r.head.getWorldPosition(tmp.v1));
@@ -881,7 +954,10 @@ const Mood = (() => {
       f.action = null;
       return;
     }
-    if (wasPosing) restRig(f.rig); // the file's animations start from the rest pose
+    if (wasPosing) { // the file's animations start from the rest pose
+      restRig(f.rig);
+      f.holder.rotation.y = 0;
+    }
     const next = f.clips[index] ? f.mixer.clipAction(f.clips[index]) : null;
     if (next) next.reset().setLoop(T.LoopRepeat, Infinity).fadeIn(0.35).play();
     if (f.action && f.action !== next) f.action.fadeOut(0.35);
