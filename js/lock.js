@@ -76,6 +76,116 @@ const Lock = (() => {
     return Math.max(0, MAX_TRIES - (f ? f.count : 0));
   }
 
+  // ---------- background video for the lock screen (Settings), kept only on this device ----------
+  // In its own small database, so it is never in backups or the cloud copy. It plays muted on a loop,
+  // back to the start at loopEnd seconds (to cut an ending such as a watermark card).
+
+  const mediaDb = () => `${window.MONEY_DB_NAME || 'money-db'}-media`;
+  function mediaOpen() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(mediaDb(), 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('files');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function mediaTx(mode, fn) {
+    const db = await mediaOpen();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction('files', mode);
+        const req = fn(tx.objectStore('files'));
+        tx.oncomplete = () => resolve(req && req.result);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('aborted'));
+      });
+    } finally {
+      db.close();
+    }
+  }
+  let video; // { name, size, type, duration, loopEnd } or null; undefined before reading
+  let videoUrl = null;
+
+  async function videoInfo() {
+    if (video === undefined) video = (await mediaTx('readonly', st => st.get('pinVideoInfo')).catch(() => null)) || null;
+    return video;
+  }
+  async function videoSrc() {
+    if (!videoUrl) {
+      const info = await videoInfo();
+      const data = info && await mediaTx('readonly', st => st.get('pinVideo'));
+      if (!data) return null;
+      videoUrl = URL.createObjectURL(new Blob([data], { type: info.type }));
+    }
+    return videoUrl;
+  }
+  // Length in seconds, or null if the browser cannot read it
+  function probeDuration(url) {
+    return new Promise(resolve => {
+      const v = document.createElement('video');
+      const done = d => { clearTimeout(t); v.removeAttribute('src'); resolve(Number.isFinite(d) && d > 0 ? d : null); };
+      const t = setTimeout(() => done(null), 6000);
+      v.preload = 'metadata';
+      v.muted = true;
+      v.onloadedmetadata = () => done(v.duration);
+      v.onerror = () => done(null);
+      v.src = url;
+    });
+  }
+  async function setVideo(file) {
+    if (!/^video\//.test(file.type) && !/\.(mp4|m4v|mov|webm)$/i.test(file.name)) throw new Error('ไฟล์นี้ไม่ใช่วิดีโอ');
+    if (file.size > 40 * 1024 * 1024) throw new Error('วิดีโอใหญ่เกินไป (เกิน 40 MB)');
+    const data = await file.arrayBuffer();
+    const type = file.type || 'video/mp4';
+    const url = URL.createObjectURL(new Blob([data], { type }));
+    const duration = await probeDuration(url);
+    const info = { name: file.name || 'video.mp4', size: file.size, type, duration, loopEnd: duration };
+    try {
+      await mediaTx('readwrite', st => { st.put(data, 'pinVideo'); return st.put(info, 'pinVideoInfo'); });
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      throw new Error(err && err.name === 'QuotaExceededError' ? 'พื้นที่ในเครื่องไม่พอเก็บวิดีโอนี้' : `บันทึกวิดีโอไม่ได้: ${err && err.message}`);
+    }
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    videoUrl = url;
+    video = info;
+    return info;
+  }
+  async function setLoopEnd(sec) {
+    const info = await videoInfo();
+    if (!info) return;
+    info.loopEnd = sec;
+    await mediaTx('readwrite', st => st.put(info, 'pinVideoInfo'));
+  }
+  async function clearVideo() {
+    await mediaTx('readwrite', st => { st.delete('pinVideo'); return st.delete('pinVideoInfo'); }).catch(() => {});
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    videoUrl = null;
+    video = null;
+  }
+
+  // Puts the video behind the keypad (when one is set)
+  async function addVideo(root) {
+    const info = await videoInfo().catch(() => null);
+    const src = info && await videoSrc().catch(() => null);
+    if (!src || !root.isConnected) return;
+    const v = document.createElement('video');
+    v.className = 'pin-video';
+    v.muted = true;
+    v.loop = true;
+    v.autoplay = true;
+    v.playsInline = true;
+    for (const a of ['muted', 'playsinline', 'autoplay', 'loop']) v.setAttribute(a, '');
+    v.setAttribute('aria-hidden', 'true');
+    if (info.loopEnd && info.duration && info.loopEnd < info.duration - 0.2) {
+      v.addEventListener('timeupdate', () => { if (v.currentTime >= info.loopEnd) v.currentTime = 0; });
+    }
+    v.src = src;
+    root.prepend(v);
+    root.classList.add('pin-has-video');
+    v.play().catch(() => {}); // a phone in low-power mode may refuse: the theme colours stay
+  }
+
   // ---------- the keypad ----------
 
   // Shows a full-screen keypad. opts: { title, sub, cancel (allow closing), forgot (show "ลืม PIN"),
@@ -101,6 +211,7 @@ const Lock = (() => {
         ${opts.cancel ? '<button type="button" data-pin="cancel" class="pin-cancel">ยกเลิก</button>' : ''}
       </div>`;
     document.body.appendChild(root);
+    if (opts.video) addVideo(root);
     const $ = s => root.querySelector(s);
     let entry = '';
     let busy = false;
@@ -189,7 +300,7 @@ const Lock = (() => {
   // Asks for the current PIN; resolves true when right, null when cancelled
   function askCurrent(title, cancel = true) {
     return pad({
-      title, sub: 'ใส่รหัส PIN 6 หลัก', cancel, forgot: !cancel, guard: true, onForgot: onForgot,
+      title, sub: 'ใส่รหัส PIN 6 หลัก', cancel, forgot: !cancel, guard: true, onForgot: onForgot, video: !cancel,
       onPin: async pin => {
         const r = await check(pin);
         return r === true ? true : r === 'wait' ? 'ใส่ผิดหลายครั้ง' : wrongText();
@@ -281,5 +392,5 @@ const Lock = (() => {
     cover(false);
   }
 
-  return { isSet, isLocked: () => locked, gate, lockNow, setup, change, disable, clear, delay, setDelay };
+  return { isSet, isLocked: () => locked, gate, lockNow, setup, change, disable, clear, delay, setDelay, videoInfo, setVideo, setLoopEnd, clearVideo };
 })();

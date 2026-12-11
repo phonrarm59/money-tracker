@@ -3,3 +3,7 @@
 # 3D model files stay on the phone (picked in Settings), never in the repo or on the site
 *.glb
 *.gltf
+# Videos (e.g. the PIN screen background) stay on the phone, picked in Settings, never in the repo or on the site
+*.mp4
+*.mov
+*.webm

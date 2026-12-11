@@ -642,4 +642,26 @@ html.locked #top, html.locked #view, html.locked #tabs, html.locked #fab, html.l
   20%, 60% { transform: translateX(-10px); }
   40%, 80% { transform: translateX(10px); }
 }
+/* With a background video: the video fills the screen under a dark wash, the keys turn to frosted glass */
+.pin-screen { isolation: isolate; }
+.pin-video { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+html .pin-screen.pin-has-video { background: #000; }
+html .pin-screen.pin-has-video::before { background: linear-gradient(180deg, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.15) 40%, rgba(0, 0, 0, 0.6)); }
+html .pin-screen.pin-has-video .pin-title,
+html .pin-screen.pin-has-video .pin-sub,
+html .pin-screen.pin-has-video .pin-k-text,
+html .pin-screen.pin-has-video .pin-cancel { color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
+html .pin-screen.pin-has-video .pin-k {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+html .pin-screen.pin-has-video .pin-k-text { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html .pin-screen.pin-has-video .pin-dots i { border-color: #fff; }
+html .pin-screen.pin-has-video .pin-dots i.on { background: #fff; }
+html .pin-screen.pin-has-video .pin-msg { color: #fecaca; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7); }
+.pin-video-set { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.pin-video-set input[type="range"] { width: 100%; accent-color: var(--accent); }
 .pin-delay { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 12px; }

@@ -349,6 +349,21 @@
         if (i < 5) one.click(); // the click a touch makes: must not add a digit
       }
       eq('pin: fast taps of the same digit unlock', await until(() => !Lock.isLocked(), 8000), true);
+      // A background video for the lock screen, kept on this device
+      location.hash = '#settings';
+      pickFile(await until(() => document.querySelector('#pin-video-file')), new File(['not a video'], 'notes.txt', { type: 'text/plain' }));
+      eq('pin video: other files refused', await until(() => /ไม่ใช่วิดีโอ/.test(document.querySelector('#toast').textContent)), true);
+      pickFile(document.querySelector('#pin-video-file'), new File(['fake'], 'bg.mp4', { type: 'video/mp4' }));
+      eq('pin video: kept and named in settings', await until(() => /bg\.mp4/.test((document.querySelector('#pin-card') || {}).textContent || ''), 8000) && (await Lock.videoInfo()).name, 'bg.mp4');
+      Lock.lockNow();
+      const vid = await until(() => document.querySelector('.pin-screen video.pin-video'), 8000);
+      eq('pin video: plays behind the keypad', [Boolean(vid) && vid.muted && vid.src.startsWith('blob:'), document.querySelector('.pin-screen').classList.contains('pin-has-video')], [true, true]);
+      typePin('111111');
+      await until(() => !Lock.isLocked(), 8000);
+      await Lock.setLoopEnd(3);
+      eq('pin video: loop point saved', (await Lock.videoInfo()).loopEnd, 3);
+      (await until(() => document.querySelector('[data-act="pin-video-off"]'))).click();
+      eq('pin video: removed', await until(() => !document.querySelector('[data-act="pin-video-off"]'), 8000) && await Lock.videoInfo(), null);
       Lock.lockNow();
       await until(() => document.querySelector('.pin-screen [data-pin="forgot"]'));
       let reloaded = false;
@@ -362,6 +377,7 @@
 
       indexedDB.deleteDatabase(window.MONEY_DB_NAME);
       indexedDB.deleteDatabase(window.MONEY_DB_NAME + '-character');
+      indexedDB.deleteDatabase(window.MONEY_DB_NAME + '-media');
       document.getElementById('out').textContent = `${fails === 0 ? 'ALL PASS' : `${fails} FAILED`} (${results.length} tests)\n` + results.join('\n');
     })().catch(e => { document.getElementById('out').textContent = 'CRASH ' + e.stack; });
   </script>

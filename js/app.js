@@ -504,7 +504,7 @@ async function viewSettings() {
 
   ${cloudCard()}
 
-  ${pinCard()}
+  ${await pinCard()}
 
   ${themeCard()}
 
@@ -624,6 +624,7 @@ async function wipeAll() {
   if (!confirm('ยืนยันอีกครั้ง: ลบแล้วกู้คืนไม่ได้ ถ้าไม่มีไฟล์สำรอง')) return;
   await DB.wipe();
   await Mood.clearModel().catch(() => {});
+  await Lock.clearVideo();
   await DB.ensureSeed();
   await reloadSettings();
   S.cycle = Cycle.cycleFor(Date.now());
@@ -642,6 +643,7 @@ async function forgotPin() {
   if (!confirm('ยืนยันอีกครั้ง: ลบข้อมูลในเครื่องนี้ทั้งหมด')) return;
   await DB.wipe();
   await Mood.clearModel().catch(() => {});
+  await Lock.clearVideo();
   Lock.clear();
   reloadApp();
 }
@@ -651,9 +653,20 @@ function reloadApp() {
 }
 
 // Settings: the PIN
-function pinCard() {
+async function pinCard() {
   const on = Lock.isSet();
   const d = Lock.delay();
+  const v = on ? await Lock.videoInfo().catch(() => null) : null;
+  const videoPart = `<div class="pin-video-set">
+      <p class="small">พื้นหลังหน้า PIN: <b>${v ? U.esc(v.name) : 'สีตามธีม'}</b>${v ? ` <span class="muted">(${(v.size / 1048576).toFixed(1)} MB เก็บในเครื่องนี้เท่านั้น)</span>` : ''}</p>
+      ${v && v.duration ? `<label class="field"><span>เล่นวนถึงวินาทีที่ <b id="pin-loop-val">${(v.loopEnd || v.duration).toFixed(1)}</b> จาก ${v.duration.toFixed(1)} (ตัดท้ายคลิปออก)</span>
+        <input id="pin-loop" type="range" min="1" max="${v.duration.toFixed(1)}" step="0.5" value="${(v.loopEnd || v.duration).toFixed(1)}"></label>` : ''}
+      <div class="btn-row">
+        <button class="btn" data-act="pin-video">${v ? 'เปลี่ยนวิดีโอ' : 'ใช้วิดีโอเป็นพื้นหลัง'}</button>
+        ${v ? '<button class="btn danger" data-act="pin-video-off">ลบวิดีโอ</button>' : ''}
+      </div>
+      <input id="pin-video-file" type="file" accept="video/*" hidden>
+    </div>`;
   return `<section class="card" id="pin-card">
     <h2>${Icon('phone', 'h-ico')} รหัส PIN</h2>
     ${on ? `<p class="small">เปิดใช้อยู่ ถามรหัสทุกครั้งที่เปิดแอป และเมื่อออกไปแอปอื่นนานเกิน:</p>
@@ -662,10 +675,22 @@ function pinCard() {
       <div class="btn-row">
         <button class="btn" data-act="pin-change">เปลี่ยน PIN</button>
         <button class="btn danger" data-act="pin-off">ปิด PIN</button>
-      </div>`
+      </div>
+      ${videoPart}`
     : `<p class="muted small">ตั้งรหัส 6 หลัก แล้วแอปจะถามก่อนแสดงข้อมูลทุกครั้ง รหัสเก็บแบบเข้ารหัสไว้ในเครื่องนี้เท่านั้น ถ้าลืม ต้องลบข้อมูลในเครื่องแล้วกู้จากคลาวด์</p>
       <button class="btn primary block" data-act="pin-setup">ตั้งรหัส PIN</button>`}
   </section>`;
+}
+
+async function pickPinVideo(file) {
+  toast('กำลังเก็บวิดีโอ…');
+  try {
+    const v = await Lock.setVideo(file);
+    toast(v.duration ? 'ใช้วิดีโอเป็นพื้นหลังแล้ว ลองปิดแล้วเปิดแอปดู' : 'เก็บวิดีโอแล้ว แต่เครื่องนี้อ่านความยาวคลิปไม่ได้');
+  } catch (err) {
+    toast(err.message || 'ใช้วิดีโอนี้ไม่ได้');
+  }
+  render();
 }
 
 async function pinAction(kind) {
@@ -815,6 +840,8 @@ function bindGlobal() {
       'pin-change': () => pinAction('change'),
       'pin-off': () => pinAction('off'),
       'pin-delay': () => { Lock.setDelay(Number(el.dataset.s)); render(); },
+      'pin-video': () => $('#pin-video-file').click(),
+      'pin-video-off': async () => { await Lock.clearVideo(); toast('ลบวิดีโอแล้ว'); render(); },
       'char-retry': () => { Mood.retryModel(); location.hash = '#mood'; },
     };
     if (actions[act]) {
@@ -835,6 +862,11 @@ function bindGlobal() {
       importBackup(e.target.files[0]);
       e.target.value = '';
     }
+    if (e.target.id === 'pin-video-file' && e.target.files[0]) {
+      pickPinVideo(e.target.files[0]);
+      e.target.value = '';
+    }
+    if (e.target.id === 'pin-loop') Lock.setLoopEnd(Number(e.target.value)).then(() => toast('บันทึกแล้ว'));
     if (e.target.id === 'char-file' && e.target.files[0]) {
       pickCharacter(e.target.files[0]);
       e.target.value = '';
@@ -842,6 +874,11 @@ function bindGlobal() {
     if (e.target.dataset.charMood) {
       Mood.setClip(e.target.dataset.charMood, Number(e.target.value)).then(() => toast('บันทึกท่าแล้ว'));
     }
+  });
+
+  // The PIN video's loop point: show the number while dragging (saved on release, in 'change')
+  document.addEventListener('input', e => {
+    if (e.target.id === 'pin-loop' && $('#pin-loop-val')) $('#pin-loop-val').textContent = Number(e.target.value).toFixed(1);
   });
 
   document.addEventListener('keydown', e => {
