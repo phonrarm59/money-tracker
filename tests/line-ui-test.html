@@ -380,7 +380,8 @@
         },
       } });
       location.hash = '#settings';
-      const bioOn = await until(() => document.querySelector('[data-act="bio-on"]'), 8000);
+      render(); // draw Settings again with the stand-in in place
+      const bioOn = await until(() => document.querySelector('[data-act="bio-on"]') && /ลองกดดูได้/.test(document.querySelector('#pin-card').textContent) && document.querySelector('[data-act="bio-on"]'), 8000);
       eq('face id: offered even when the phone says no face check for the web', Boolean(bioOn) && /ลองกดดูได้/.test(document.querySelector('#pin-card').textContent), true);
       bioOn.click();
       await until(() => document.querySelector('.pin-screen'));
