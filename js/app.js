@@ -504,6 +504,8 @@ async function viewSettings() {
 
   ${cloudCard()}
 
+  ${pinCard()}
+
   ${themeCard()}
 
   ${await characterCard()}
@@ -627,6 +629,48 @@ async function wipeAll() {
   S.cycle = Cycle.cycleFor(Date.now());
   toast('ลบข้อมูลแล้ว');
   location.hash = '#home';
+  render();
+}
+
+// Forgot the PIN: everything on this device goes (the bot address and SYNC_KEY too, so whoever has the phone
+// cannot pull the data back), then it can be restored from the cloud copy by entering them again.
+async function forgotPin() {
+  if (!confirm(`ลืม PIN?
+
+ต้องลบข้อมูลทั้งหมดในเครื่องนี้ แล้วตั้งค่าใหม่
+ถ้าเคยเปิดสำรองอัตโนมัติบนคลาวด์ไว้ กู้คืนได้ภายหลัง: ตั้งค่า → สลิปอัตโนมัติ → ใส่ที่อยู่เซิร์ฟเวอร์บอทและรหัส SYNC_KEY แล้วแอปจะถามว่าจะกู้ข้อมูลจากคลาวด์ไหม`)) return;
+  if (!confirm('ยืนยันอีกครั้ง: ลบข้อมูลในเครื่องนี้ทั้งหมด')) return;
+  await DB.wipe();
+  await Mood.clearModel().catch(() => {});
+  Lock.clear();
+  reloadApp();
+}
+// Separate so the test page can skip the reload
+function reloadApp() {
+  location.replace(location.pathname);
+}
+
+// Settings: the PIN
+function pinCard() {
+  const on = Lock.isSet();
+  const d = Lock.delay();
+  return `<section class="card" id="pin-card">
+    <h2>${Icon('phone', 'h-ico')} รหัส PIN</h2>
+    ${on ? `<p class="small">เปิดใช้อยู่ ถามรหัสทุกครั้งที่เปิดแอป และเมื่อออกไปแอปอื่นนานเกิน:</p>
+      <div class="pin-delay seg" role="group" aria-label="ถามใหม่เมื่อออกไปนาน">${[[0, 'ทันที'], [60, '1 นาที'], [300, '5 นาที']].map(([s, name]) =>
+        `<button type="button" data-act="pin-delay" data-s="${s}" class="${s === d ? 'on' : ''}" aria-pressed="${s === d}">${name}</button>`).join('')}</div>
+      <div class="btn-row">
+        <button class="btn" data-act="pin-change">เปลี่ยน PIN</button>
+        <button class="btn danger" data-act="pin-off">ปิด PIN</button>
+      </div>`
+    : `<p class="muted small">ตั้งรหัส 6 หลัก แล้วแอปจะถามก่อนแสดงข้อมูลทุกครั้ง รหัสเก็บแบบเข้ารหัสไว้ในเครื่องนี้เท่านั้น ถ้าลืม ต้องลบข้อมูลในเครื่องแล้วกู้จากคลาวด์</p>
+      <button class="btn primary block" data-act="pin-setup">ตั้งรหัส PIN</button>`}
+  </section>`;
+}
+
+async function pinAction(kind) {
+  const done = await ({ setup: Lock.setup, change: Lock.change, off: Lock.disable })[kind]();
+  if (done) toast({ setup: 'ตั้งรหัส PIN แล้ว', change: 'เปลี่ยน PIN แล้ว', off: 'ปิด PIN แล้ว' }[kind]);
   render();
 }
 
@@ -767,6 +811,10 @@ function bindGlobal() {
       'char-reset': resetCharacter,
       theme: () => setTheme(el.dataset.themeKey),
       tone: () => setTone(el.dataset.toneKey),
+      'pin-setup': () => pinAction('setup'),
+      'pin-change': () => pinAction('change'),
+      'pin-off': () => pinAction('off'),
+      'pin-delay': () => { Lock.setDelay(Number(el.dataset.s)); render(); },
       'char-retry': () => { Mood.retryModel(); location.hash = '#mood'; },
     };
     if (actions[act]) {
@@ -828,8 +876,12 @@ function bindGlobal() {
   // Coming back to the app after a while: the cycle may have rolled over, and new slips may be waiting
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if ($('#sheet-root').hidden) render();
-    syncSlips({ quiet: true });
+    // After Lock's own handler: if it asks for the PIN again, this waits for the unlock
+    setTimeout(() => {
+      if (Lock.isLocked()) return;
+      if ($('#sheet-root').hidden) render();
+      syncSlips({ quiet: true });
+    }, 0);
   });
 }
 
@@ -842,6 +894,12 @@ async function boot() {
   Cloud.init();
   renderTabs();
   bindGlobal();
+  // PIN first (when one is set): nothing is shown until it is right
+  await Lock.gate({
+    onLock: () => { if (typeof Mood !== 'undefined') Mood.unmount(); },
+    onUnlock: () => { render(); syncSlips({ quiet: true }); },
+    onForgot: forgotPin,
+  });
   // Opening the app starts on the mood tab. Installed iPhones keep the old start address (#home), so it is changed here too;
   // an address for another tab (list, budget, settings) still opens that tab.
   const first = location.hash.replace('#', '');

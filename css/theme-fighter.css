@@ -161,3 +161,13 @@
   [data-theme="fighter"] #fab,
   [data-theme="fighter"] .mood-stage::before { animation: none; }
 }
+
+/* PIN keypad: comic buttons */
+[data-theme="fighter"] .pin-k { border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); }
+[data-theme="fighter"] .pin-k-text { border: 0; box-shadow: none; }
+[data-theme="fighter"] .pin-title { font-style: italic; }
+[data-theme="fighter"] .pin-screen::before {
+  background:
+    repeating-conic-gradient(from 0deg at 50% 30%, rgba(249, 115, 22, 0.08) 0deg 2deg, transparent 2deg 9deg),
+    radial-gradient(70% 40% at 50% 0%, rgba(250, 204, 21, 0.35), transparent 70%);
+}

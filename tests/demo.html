@@ -25,6 +25,7 @@
       var root = document.documentElement;
       root.dataset.theme = theme;
       root.dataset.tone = tone;
+      try { if (localStorage.getItem('money-demo:pin')) root.classList.add('locked'); } catch (e) {} // PIN set: hide everything until js/lock.js asks for it
       var bar = { fighter: { light: '#fff7ed', dark: '#0a0f1f' }, classic: { light: '#f7f4f4', dark: '#121014' } };
       document.querySelector('meta[name="theme-color"]').content = (bar[theme] || bar.fighter)[tone];
     })();
@@ -52,6 +53,7 @@
   <script src="../js/cloud.js"></script>
   <script src="../js/mood.js"></script>
   <script src="demo-data.js"></script>
+  <script src="../js/lock.js"></script>
   <script src="../js/app.js"></script>
 </body>
 </html>

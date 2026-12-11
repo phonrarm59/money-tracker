@@ -56,6 +56,7 @@
   <script src="../js/line.js"></script>
   <script src="../js/cloud.js"></script>
   <script src="../js/mood.js"></script>
+  <script src="../js/lock.js"></script>
   <script src="../js/app.js"></script>
   <!-- A module with top-level await holds back the load event until the checks finish -->
   <script type="module">
@@ -291,6 +292,63 @@
       const kept = await DB.getSettings();
       eq('settings and budget kept', [kept.lineKey, kept.myNames !== '', kept.slipInbox, (await DB.get('budgets', S.cycle.key)).total], ['k', true, [], 400000]);
       eq('no slip banner after delete', Boolean(document.querySelector('.slip-banner')), false);
+      // PIN lock: set it, lock, a wrong PIN, being held back after 5 misses, turning it off, forgetting it
+      const pinKey = window.MONEY_DB_NAME + ':pin';
+      const typePin = pin => { const scr = document.querySelector('.pin-screen'); for (const d of pin) scr.querySelector(`[data-pin="${d}"]`).click(); };
+      const pinMsg = () => (document.querySelector('.pin-msg') || {}).textContent || '';
+      location.hash = '#settings';
+      (await until(() => document.querySelector('[data-act="pin-setup"]'))).click();
+      await until(() => document.querySelector('.pin-screen'));
+      typePin('123456');
+      await until(() => /ยืนยัน/.test(document.querySelector('.pin-title').textContent), 8000);
+      typePin('654321');
+      eq('pin: two different entries refused', await until(() => /ไม่ตรงกัน/.test(pinMsg()), 8000), true);
+      typePin('123456');
+      await until(() => /ยืนยัน/.test(document.querySelector('.pin-title').textContent), 8000);
+      typePin('123456');
+      await until(() => !document.querySelector('.pin-screen'), 8000);
+      const stored = localStorage.getItem(pinKey) || '';
+      eq('pin: kept as a salted hash, not the digits', [Lock.isSet(), stored.includes('123456'), /"hash"/.test(stored) && /"salt"/.test(stored)], [true, false, true]);
+      eq('pin: settings offer change and off', Boolean(await until(() => document.querySelector('[data-act="pin-change"]'))), true);
+      Lock.lockNow();
+      await until(() => document.querySelector('.pin-screen'));
+      eq('pin: locked hides the app', [document.documentElement.classList.contains('locked'), getComputedStyle(document.querySelector('#view')).visibility], [true, 'hidden']);
+      typePin('000000');
+      eq('pin: wrong PIN refused', await until(() => /ไม่ถูกต้อง/.test(pinMsg()), 8000) && Lock.isLocked(), true);
+      typePin('123456');
+      eq('pin: right PIN unlocks', await until(() => !Lock.isLocked() && !document.querySelector('.pin-screen'), 8000) && !document.documentElement.classList.contains('locked'), true);
+      Lock.lockNow();
+      await until(() => document.querySelector('.pin-screen'));
+      for (let i = 1; i <= 5; i++) {
+        typePin('000000');
+        await until(() => (JSON.parse(localStorage.getItem(window.MONEY_DB_NAME + ':pinFails')) || {}).count === i, 8000);
+      }
+      await until(() => document.querySelector('.pin-screen.pin-waiting'));
+      typePin('123456');
+      eq('pin: after 5 misses even the right PIN waits', [Lock.isLocked(), /ลองใหม่ได้ใน/.test(pinMsg())], [true, true]);
+      localStorage.removeItem(window.MONEY_DB_NAME + ':pinFails'); // skip the 30 s wait
+      typePin('123456');
+      eq('pin: unlocks once the wait is over', await until(() => !Lock.isLocked(), 8000), true);
+      (await until(() => document.querySelector('[data-act="pin-off"]'))).click();
+      await until(() => document.querySelector('.pin-screen'));
+      typePin('123456');
+      eq('pin: turned off with the PIN', await until(() => !Lock.isSet() && document.querySelector('[data-act="pin-setup"]'), 8000) && localStorage.getItem(pinKey), null);
+      // Forgot: everything on this device is deleted (the reload is skipped here)
+      (await until(() => document.querySelector('[data-act="pin-setup"]'))).click();
+      await until(() => document.querySelector('.pin-screen'));
+      typePin('111111');
+      await until(() => /ยืนยัน/.test(document.querySelector('.pin-title').textContent), 8000);
+      typePin('111111');
+      await until(() => !document.querySelector('.pin-screen') && Lock.isSet(), 8000);
+      Lock.lockNow();
+      await until(() => document.querySelector('.pin-screen [data-pin="forgot"]'));
+      let reloaded = false;
+      window.reloadApp = () => { reloaded = true; };
+      window.confirm = () => true;
+      document.querySelector('[data-pin="forgot"]').click();
+      await until(() => reloaded, 8000);
+      eq('pin: forgot wipes this device and the PIN', [reloaded, Lock.isSet(), (await DB.getSettings()).lineKey || ''], [true, false, '']);
+      document.querySelector('.pin-screen')?.remove();
       eq('no JS errors', errors, []);
 
       indexedDB.deleteDatabase(window.MONEY_DB_NAME);

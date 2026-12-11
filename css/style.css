@@ -598,3 +598,44 @@ main.enter > *:nth-child(n+5) { animation-delay: 0.12s; }
 /* This cycle's entries under him, grouped by day like the list tab */
 .mood-history-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 4px 4px 12px; }
 .mood-history-head h2 { margin: 0; display: flex; align-items: center; gap: 10px; }
+
+/* ---------- PIN lock (js/lock.js) ---------- */
+/* While locked, or while the app is in the background, nothing behind the keypad is shown */
+html.locked #top, html.locked #view, html.locked #tabs, html.locked #fab, html.locked #sheet-root { visibility: hidden; }
+.pin-screen {
+  position: fixed; inset: 0; z-index: 100;
+  display: grid; place-items: center;
+  padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px);
+  background: var(--bg);
+  overflow-y: auto;
+}
+.pin-screen::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(70% 40% at 50% 0%, var(--accent-soft), transparent 70%);
+}
+.pin-box { width: 100%; max-width: 340px; text-align: center; }
+.pin-icon { font-size: 2.2rem; }
+.pin-title { font-size: 1.35rem; font-weight: 800; margin: 6px 0 2px; }
+.pin-sub { color: var(--text-2); font-size: 0.9rem; margin: 0 0 20px; min-height: 1.4em; }
+.pin-dots { display: flex; justify-content: center; gap: 14px; margin-bottom: 10px; }
+.pin-dots i { width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--accent); transition: background 0.1s, transform 0.1s; }
+.pin-dots i.on { background: var(--accent); transform: scale(1.1); }
+.pin-msg { min-height: 1.5em; margin: 0 0 14px; color: var(--crit); font-size: 0.88rem; font-weight: 600; }
+.pin-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 22px; justify-items: center; }
+.pin-k {
+  width: 74px; height: 74px; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface);
+  box-shadow: var(--lift);
+  font-size: 1.7rem; font-weight: 600; color: var(--text);
+  transition: transform 0.08s, background 0.1s;
+}
+.pin-k:active { transform: scale(0.92); background: var(--accent-soft); }
+.pin-k-text { font-size: 0.95rem; font-weight: 700; background: none; border: 0; box-shadow: none; color: var(--accent); }
+.pin-waiting .pin-k:not(.pin-k-text) { opacity: 0.35; pointer-events: none; }
+.pin-cancel { margin-top: 22px; border: 0; background: none; color: var(--text-2); font-weight: 600; padding: 8px 16px; }
+.pin-shake .pin-dots { animation: pin-shake 0.4s; }
+@keyframes pin-shake {
+  20%, 60% { transform: translateX(-10px); }
+  40%, 80% { transform: translateX(10px); }
+}
+.pin-delay { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 12px; }
