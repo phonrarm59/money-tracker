@@ -848,6 +848,9 @@ function bindGlobal() {
     if (e.key === 'Escape' && !$('#sheet-root').hidden) closeSheet();
   });
 
+  // No pinch zoom: Safari ignores user-scalable=no, but lets its pinch gesture be cancelled
+  for (const g of ['gesturestart', 'gesturechange']) document.addEventListener(g, e => e.preventDefault(), { passive: false });
+
   window.addEventListener('hashchange', route);
 
   // Swipe left/right on the page to change cycle

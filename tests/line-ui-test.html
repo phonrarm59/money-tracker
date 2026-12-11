@@ -340,6 +340,15 @@
       await until(() => /ยืนยัน/.test(document.querySelector('.pin-title').textContent), 8000);
       typePin('111111');
       await until(() => !document.querySelector('.pin-screen') && Lock.isSet(), 8000);
+      // Fast finger taps: the same digit six times in a row, each counted once (the click after a touch is skipped)
+      Lock.lockNow();
+      await until(() => document.querySelector('.pin-screen'));
+      const one = document.querySelector('.pin-screen [data-pin="1"]');
+      for (let i = 0; i < 6; i++) {
+        one.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+        if (i < 5) one.click(); // the click a touch makes: must not add a digit
+      }
+      eq('pin: fast taps of the same digit unlock', await until(() => !Lock.isLocked(), 8000), true);
       Lock.lockNow();
       await until(() => document.querySelector('.pin-screen [data-pin="forgot"]'));
       let reloaded = false;

@@ -156,9 +156,20 @@ const Lock = (() => {
         }
         if (opts.guard && waitLeft()) showWait();
       }
+      // A key counts as soon as the finger touches it, so fast taps (the same digit twice too) all register
+      // and never turn into a zoom; the click that follows a touch is then skipped.
+      let touchedAt = 0;
+      root.addEventListener('pointerdown', e => {
+        const b = e.target.closest('[data-pin]');
+        if (!b || e.pointerType === 'mouse') return;
+        e.preventDefault();
+        touchedAt = Date.now();
+        press(b.dataset.pin);
+      });
       root.addEventListener('click', e => {
         const b = e.target.closest('[data-pin]');
-        if (b) press(b.dataset.pin);
+        if (!b || Date.now() - touchedAt < 800) return;
+        press(b.dataset.pin);
       });
       function onKey(e) {
         if (/^\d$/.test(e.key)) press(e.key);
