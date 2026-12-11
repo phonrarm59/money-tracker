@@ -17,6 +17,7 @@
   --accent-soft: rgba(249, 115, 22, 0.14);
   --red-grad: linear-gradient(135deg, #fb923c, #ea580c);
   --navy: #172554;
+  --ink: #172554; /* outlines and hard shadows (lighter in the dark tone) */
   --blue: #1d4ed8;
   --gold: #facc15;
   --crit: #dc2626;
@@ -41,40 +42,40 @@
 [data-theme="fighter"] .page-title,
 [data-theme="fighter"] h2 { font-style: italic; letter-spacing: 0; }
 [data-theme="fighter"] .icon-btn,
-[data-theme="fighter"] .pill { border: 2px solid var(--navy); box-shadow: 2px 2px 0 var(--navy); }
+[data-theme="fighter"] .pill { border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--ink); }
 
 /* Cards: comic panels */
 [data-theme="fighter"] .card,
 [data-theme="fighter"] .stat,
 [data-theme="fighter"] .tx-list,
-[data-theme="fighter"] .banner { border: 2px solid var(--navy); box-shadow: var(--lift); }
+[data-theme="fighter"] .banner { border: 2px solid var(--ink); box-shadow: var(--lift); }
 [data-theme="fighter"] .recent .tx-list { border: 0; box-shadow: none; }
 [data-theme="fighter"] .h-ico { background: var(--navy); color: var(--gold); }
 [data-theme="fighter"] .h-ico.danger { background: #fee2e2; color: var(--crit); }
 
 /* Hero: an energy burst */
 [data-theme="fighter"] .hero {
-  border: 2px solid var(--navy);
+  border: 2px solid var(--ink);
   background:
     repeating-conic-gradient(from 0deg at 85% 15%, rgba(255, 255, 255, 0.13) 0deg 3deg, transparent 3deg 12deg),
     radial-gradient(90% 80% at 85% 10%, rgba(250, 204, 21, 0.7), transparent 60%),
     linear-gradient(140deg, #fb923c 0%, #f97316 45%, #c2410c 100%);
-  box-shadow: 4px 4px 0 var(--navy), 0 14px 34px rgba(234, 88, 12, 0.35);
+  box-shadow: 4px 4px 0 var(--ink), 0 14px 34px rgba(234, 88, 12, 0.35);
 }
 [data-theme="fighter"] .hero-num { font-style: italic; text-shadow: 2px 2px 0 rgba(23, 37, 84, 0.45); }
 [data-theme="fighter"] .hero-foot { background: rgba(23, 37, 84, 0.3); }
 [data-theme="fighter"] .hero .meter-fill { background: var(--gold); box-shadow: 0 0 12px rgba(250, 204, 21, 0.9); }
 
 /* Buttons and switches */
-[data-theme="fighter"] .btn { border: 2px solid var(--navy); box-shadow: 2px 2px 0 var(--navy); }
+[data-theme="fighter"] .btn { border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--ink); }
 [data-theme="fighter"] .btn:active { transform: translate(2px, 2px); box-shadow: none; }
-[data-theme="fighter"] .btn.primary { color: #fff; box-shadow: 3px 3px 0 var(--navy); }
+[data-theme="fighter"] .btn.primary { color: #fff; box-shadow: 3px 3px 0 var(--ink); }
 [data-theme="fighter"] .btn.danger { color: #b91c1c; }
 [data-theme="fighter"] .chip-seg button.on,
-[data-theme="fighter"] .seg button.on { box-shadow: 2px 2px 0 var(--navy); }
+[data-theme="fighter"] .seg button.on { box-shadow: 2px 2px 0 var(--ink); }
 [data-theme="fighter"] .search-row input,
 [data-theme="fighter"] .field input,
-[data-theme="fighter"] .field select { border: 2px solid var(--navy); }
+[data-theme="fighter"] .field select { border: 2px solid var(--ink); }
 [data-theme="fighter"] .search-row input:focus,
 [data-theme="fighter"] .field input:focus,
 [data-theme="fighter"] .field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.5); }
@@ -87,27 +88,27 @@
 /* The + button: a glowing energy orb */
 [data-theme="fighter"] #fab {
   background: radial-gradient(circle at 35% 30%, #fde68a, #fb923c 45%, #ea580c 75%);
-  border: 2px solid var(--navy);
-  box-shadow: 0 0 0 6px rgba(250, 204, 21, 0.35), 0 0 28px rgba(249, 115, 22, 0.75), 3px 3px 0 var(--navy);
+  border: 2px solid var(--ink);
+  box-shadow: 0 0 0 6px rgba(250, 204, 21, 0.35), 0 0 28px rgba(249, 115, 22, 0.75), 3px 3px 0 var(--ink);
   animation: fighter-orb 2.4s ease-in-out infinite;
 }
 @keyframes fighter-orb {
-  50% { box-shadow: 0 0 0 10px rgba(250, 204, 21, 0.25), 0 0 40px rgba(249, 115, 22, 0.9), 3px 3px 0 var(--navy); }
+  50% { box-shadow: 0 0 0 10px rgba(250, 204, 21, 0.25), 0 0 40px rgba(249, 115, 22, 0.9), 3px 3px 0 var(--ink); }
 }
 
 /* Bottom bar */
-[data-theme="fighter"] #tabs { border: 2px solid var(--navy); box-shadow: 4px 4px 0 var(--navy); background: rgba(255, 255, 255, 0.96); }
+[data-theme="fighter"] #tabs { border: 2px solid var(--ink); box-shadow: 4px 4px 0 var(--ink); background: rgba(255, 255, 255, 0.96); }
 [data-theme="fighter"] #tabs a.on { color: var(--accent); }
-[data-theme="fighter"] #tabs a.on .ti { background: var(--red-grad); box-shadow: 0 0 12px rgba(250, 204, 21, 0.8), 0 0 0 2px var(--navy); }
+[data-theme="fighter"] #tabs a.on .ti { background: var(--red-grad); box-shadow: 0 0 12px rgba(250, 204, 21, 0.8), 0 0 0 2px var(--ink); }
 
 /* Sheets and toast */
-[data-theme="fighter"] .sheet { border-top: 3px solid var(--navy); }
+[data-theme="fighter"] .sheet { border-top: 3px solid var(--ink); }
 [data-theme="fighter"] #toast { background: var(--navy); color: #fff; border: 2px solid var(--gold); }
 
 /* Mood tab: a sky with a pulsing golden aura behind him and speed lines */
 [data-theme="fighter"] .mood-card {
-  border: 2px solid var(--navy);
-  box-shadow: 4px 4px 0 var(--navy);
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
   background:
     repeating-conic-gradient(from 0deg at 50% 45%, rgba(255, 255, 255, 0.35) 0deg 2.5deg, transparent 2.5deg 10deg),
     linear-gradient(180deg, #bfdbfe 0%, #e0f2fe 45%, #fff7ed 80%, #fff 100%);
@@ -128,12 +129,12 @@
 }
 /* The balance card: a deep-blue "power level" readout */
 [data-theme="fighter"] .mood-balance {
-  border: 2px solid var(--navy);
+  border: 2px solid var(--ink);
   background:
     repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.04) 0 2px, transparent 2px 4px),
     radial-gradient(120% 90% at 100% 0%, rgba(59, 130, 246, 0.55), transparent 60%),
     linear-gradient(140deg, #1e3a8a 0%, #1d4ed8 55%, #172554 100%);
-  box-shadow: 3px 3px 0 var(--navy), 0 0 22px rgba(250, 204, 21, 0.35);
+  box-shadow: 3px 3px 0 var(--ink), 0 0 22px rgba(250, 204, 21, 0.35);
 }
 [data-theme="fighter"] .mood-balance-num {
   color: var(--gold);

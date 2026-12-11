@@ -275,29 +275,56 @@ function moodFor(left) {
   return MOODS.find(m => left / 100 >= m.min);
 }
 
-// Settings: the app's look. Kept in localStorage so index.html can set it before the page draws.
+// Settings: the app's look, a theme plus a light/dark tone. Kept in localStorage so index.html can set both
+// before the page draws (keep its script in step with applyLook).
 const THEMES = [
-  { key: 'fighter', name: 'นักสู้', colors: ['#f97316', '#1d4ed8', '#facc15'], bar: '#fff7ed' },
-  { key: 'classic', name: 'แดงขาว', colors: ['#dc2626', '#ffffff', '#1f1a1a'], bar: '#f7f4f4' },
+  { key: 'fighter', name: 'นักสู้', colors: ['#f97316', '#1d4ed8', '#facc15'], bar: { light: '#fff7ed', dark: '#0a0f1f' } },
+  { key: 'classic', name: 'แดงขาว', colors: ['#dc2626', '#ffffff', '#1f1a1a'], bar: { light: '#f7f4f4', dark: '#121014' } },
 ];
+const TONES = [['light', 'สว่าง'], ['dark', 'มืด'], ['auto', 'ตามเครื่อง']];
+const darkQuery = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+function readPref(key, fallback) {
+  try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
+}
 function currentTheme() {
   return document.documentElement.dataset.theme === 'classic' ? 'classic' : 'fighter';
 }
+function applyLook() {
+  const theme = THEMES.find(x => x.key === readPref('theme', 'fighter')) || THEMES[0];
+  const pref = readPref('tone', 'light');
+  const tone = pref === 'auto' ? (darkQuery && darkQuery.matches ? 'dark' : 'light') : pref;
+  const root = document.documentElement;
+  root.dataset.theme = theme.key;
+  root.dataset.tone = tone === 'dark' ? 'dark' : 'light';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = theme.bar[root.dataset.tone];
+  Mood.restyle();
+}
+// "ตามเครื่อง" follows the phone switching between light and dark
+if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', () => { if (readPref('tone', 'light') === 'auto') applyLook(); });
+
 function themeCard() {
   const cur = currentTheme();
+  const tone = readPref('tone', 'light');
   return `<section class="card">
     <h2>${Icon('smile', 'h-ico')} ธีม</h2>
     <div class="theme-pick">${THEMES.map(t => `<button type="button" data-act="theme" data-theme-key="${t.key}" class="${t.key === cur ? 'on' : ''}" aria-pressed="${t.key === cur}">
       <span class="theme-swatch">${t.colors.map(c => `<i style="background:${c}"></i>`).join('')}</span>${t.name}</button>`).join('')}</div>
+    <div class="tone-pick" role="group" aria-label="โทนสี">${TONES.map(([k, name]) =>
+      `<button type="button" data-act="tone" data-tone-key="${k}" class="${k === tone ? 'on' : ''}" aria-pressed="${k === tone}">${name}</button>`).join('')}</div>
   </section>`;
 }
+function savePref(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* private mode: this visit only */ }
+}
 function setTheme(key) {
-  const t = THEMES.find(x => x.key === key) || THEMES[0];
-  try { localStorage.setItem('theme', t.key); } catch { /* private mode: this visit only */ }
-  document.documentElement.dataset.theme = t.key;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = t.bar;
-  Mood.restyle();
+  savePref('theme', THEMES.some(x => x.key === key) ? key : 'fighter');
+  applyLook();
+  render();
+}
+function setTone(key) {
+  savePref('tone', TONES.some(([k]) => k === key) ? key : 'light');
+  applyLook();
   render();
 }
 
@@ -739,6 +766,7 @@ function bindGlobal() {
       'char-pick': () => $('#char-file').click(),
       'char-reset': resetCharacter,
       theme: () => setTheme(el.dataset.themeKey),
+      tone: () => setTone(el.dataset.toneKey),
       'char-retry': () => { Mood.retryModel(); location.hash = '#mood'; },
     };
     if (actions[act]) {

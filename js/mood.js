@@ -36,10 +36,11 @@ const Mood = (() => {
 
   // Colours that follow the app's theme (html data-theme): his clothes, the ground and the phone screen
   function themed() {
+    const dark = document.documentElement.dataset.tone === 'dark';
     if (document.documentElement.dataset.theme === 'fighter') {
-      return { shirt: 0xf97316, shirtDark: 0x1d4ed8, pants: 0x1e3a8a, ground: 0xf5deb3, screen: ['#1d4ed8', '#172554'] };
+      return { shirt: 0xf97316, shirtDark: 0x1d4ed8, pants: 0x1e3a8a, ground: dark ? 0x6b5a3e : 0xf5deb3, screen: ['#1d4ed8', '#172554'] };
     }
-    return { shirt: COLORS.shirt, shirtDark: COLORS.shirtDark, pants: COLORS.pants, ground: COLORS.ground, screen: ['#ef4444', '#9f1239'] };
+    return { shirt: COLORS.shirt, shirtDark: COLORS.shirtDark, pants: COLORS.pants, ground: dark ? 0x3a2a30 : COLORS.ground, screen: ['#ef4444', '#9f1239'] };
   }
 
   // ---------- building the scene ----------
