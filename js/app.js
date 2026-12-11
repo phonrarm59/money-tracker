@@ -657,6 +657,12 @@ async function pinCard() {
   const on = Lock.isSet();
   const d = Lock.delay();
   const v = on ? await Lock.videoInfo().catch(() => null) : null;
+  const bio = Lock.bioSet();
+  const canBio = on && !bio && await Lock.bioAvailable();
+  const bioPart = !on ? '' : bio
+    ? `<p class="small mt-16">ปลดล็อกด้วย Face ID: <b>เปิดอยู่</b></p><button class="btn block" data-act="bio-off">ปิด Face ID</button>`
+    : canBio ? `<p class="small mt-16">ปลดล็อกด้วยการสแกนหน้าแทนการกด PIN (ยังใช้ PIN ได้เสมอ)</p><button class="btn primary block" data-act="bio-on">เปิด Face ID</button>`
+    : '<p class="muted small mt-16">Face ID: เครื่องหรือเบราว์เซอร์นี้ยังใช้กับเว็บแอปไม่ได้ (ต้องเปิดผ่าน https บน iPhone ที่ตั้ง Face ID ไว้)</p>';
   const videoPart = `<div class="pin-video-set">
       <p class="small">พื้นหลังหน้า PIN: <b>${v ? U.esc(v.name) : 'สีตามธีม'}</b>${v ? ` <span class="muted">(${(v.size / 1048576).toFixed(1)} MB เก็บในเครื่องนี้เท่านั้น)</span>` : ''}</p>
       ${v && v.duration ? `<label class="field"><span>เล่นวนถึงวินาทีที่ <b id="pin-loop-val">${(v.loopEnd || v.duration).toFixed(1)}</b> จาก ${v.duration.toFixed(1)} (ตัดท้ายคลิปออก)</span>
@@ -676,6 +682,7 @@ async function pinCard() {
         <button class="btn" data-act="pin-change">เปลี่ยน PIN</button>
         <button class="btn danger" data-act="pin-off">ปิด PIN</button>
       </div>
+      ${bioPart}
       ${videoPart}`
     : `<p class="muted small">ตั้งรหัส 6 หลัก แล้วแอปจะถามก่อนแสดงข้อมูลทุกครั้ง รหัสเก็บแบบเข้ารหัสไว้ในเครื่องนี้เท่านั้น ถ้าลืม ต้องลบข้อมูลในเครื่องแล้วกู้จากคลาวด์</p>
       <button class="btn primary block" data-act="pin-setup">ตั้งรหัส PIN</button>`}
@@ -841,6 +848,13 @@ function bindGlobal() {
       'pin-off': () => pinAction('off'),
       'pin-delay': () => { Lock.setDelay(Number(el.dataset.s)); render(); },
       'pin-video': () => $('#pin-video-file').click(),
+      'bio-on': async () => {
+        const r = await Lock.bioEnable();
+        if (r === true) toast('เปิด Face ID แล้ว ลองปิดแล้วเปิดแอปดู');
+        else if (r) toast(r);
+        render();
+      },
+      'bio-off': () => { Lock.bioDisable(); toast('ปิด Face ID แล้ว'); render(); },
       'pin-video-off': async () => { await Lock.clearVideo(); toast('ลบวิดีโอแล้ว'); render(); },
       'char-retry': () => { Mood.retryModel(); location.hash = '#mood'; },
     };

@@ -186,6 +186,62 @@ const Lock = (() => {
     v.play().catch(() => {}); // a phone in low-power mode may refuse: the theme colours stay
   }
 
+  // ---------- Face ID (a passkey on this device) ----------
+  // Turned on in Settings after the PIN. The phone keeps a passkey for this site; unlocking asks it to sign a
+  // fresh random challenge with the face (or fingerprint) check required. With no server, the answer is checked
+  // here: right kind, our challenge and site, and the "user verified" flag set by the phone.
+
+  const b64url = buf => b64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64url = str => unb64(str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4));
+  const bioSet = () => Boolean(read('bio'));
+
+  async function bioAvailable() {
+    try {
+      return Boolean(window.PublicKeyCredential && navigator.credentials && window.isSecureContext
+        && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+    } catch { return false; }
+  }
+
+  // Asks the phone; resolves true when the face check passed, false otherwise (cancelled, failed, not set)
+  async function bioCheck() {
+    const rec = read('bio');
+    if (!rec) return false;
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    try {
+      const cred = await navigator.credentials.get({ publicKey: {
+        challenge, rpId: location.hostname, userVerification: 'required', timeout: 60000,
+        allowCredentials: [{ type: 'public-key', id: unb64url(rec.id), transports: ['internal'] }],
+      } });
+      const client = JSON.parse(new TextDecoder().decode(cred.response.clientDataJSON));
+      const flags = new Uint8Array(cred.response.authenticatorData)[32];
+      return client.type === 'webauthn.get' && client.challenge === b64url(challenge)
+        && client.origin === location.origin && b64url(cred.rawId) === rec.id && (flags & 0x04) !== 0;
+    } catch {
+      return false;
+    }
+  }
+
+  // Settings: the PIN first, then the phone makes the passkey. Resolves true when done, or a message
+  async function bioEnable() {
+    if (!(await bioAvailable())) return 'เครื่องนี้ใช้ Face ID กับเว็บแอปไม่ได้';
+    if (!(await askCurrent('ใส่ PIN เพื่อเปิด Face ID'))) return false;
+    try {
+      const cred = await navigator.credentials.create({ publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        rp: { id: location.hostname, name: 'งบรายเดือน' },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'งบรายเดือน', displayName: 'งบรายเดือน' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+        timeout: 60000,
+      } });
+      write('bio', { id: b64url(cred.rawId) });
+      return true;
+    } catch (err) {
+      return err && err.name === 'NotAllowedError' ? 'ยกเลิกแล้ว' : `เปิด Face ID ไม่ได้: ${err && err.message}`;
+    }
+  }
+  const bioDisable = () => write('bio', null);
+
   // ---------- the keypad ----------
 
   // Shows a full-screen keypad. opts: { title, sub, cancel (allow closing), forgot (show "ลืม PIN"),
@@ -208,6 +264,7 @@ const Lock = (() => {
           : k === 'back' ? '<button type="button" data-pin="back" class="pin-k pin-k-text" aria-label="ลบ">⌫</button>'
           : k === 'forgot' ? '<button type="button" data-pin="forgot" class="pin-k pin-k-text">ลืม PIN</button>'
           : `<button type="button" data-pin="${k}" class="pin-k">${k}</button>`).join('')}</div>
+        ${opts.onBio ? '<button type="button" data-pin="bio" class="pin-bio"><span aria-hidden="true">🙂</span> สแกนหน้า (Face ID)</button>' : ''}
         ${opts.cancel ? '<button type="button" data-pin="cancel" class="pin-cancel">ยกเลิก</button>' : ''}
       </div>`;
     document.body.appendChild(root);
@@ -215,6 +272,7 @@ const Lock = (() => {
     const $ = s => root.querySelector(s);
     let entry = '';
     let busy = false;
+    let bioRunning = false;
     let timer = 0;
     const setText = (title, sub) => { $('.pin-title').textContent = title; $('.pin-sub').textContent = sub || ''; };
     setText(opts.title, opts.sub);
@@ -242,10 +300,20 @@ const Lock = (() => {
         root.remove();
         resolve(value);
       };
-      async function press(k) {
+      async function press(k, quiet = false) {
         if (busy) return;
         if (k === 'cancel') return close(null);
         if (k === 'forgot') return opts.onForgot && opts.onForgot();
+        if (k === 'bio') { // the face check (allowed even while PIN tries are blocked); the PIN keys stay usable meanwhile
+          if (bioRunning) return;
+          bioRunning = true;
+          const ok = await opts.onBio();
+          bioRunning = false;
+          if (!root.isConnected) return; // the PIN got there first
+          if (ok) return close(true);
+          if (!quiet) msg('สแกนหน้าไม่ผ่าน ใส่ PIN แทนได้'); // the automatic try may just need a tap first
+          return;
+        }
         if (opts.guard && waitLeft()) return showWait();
         if (k === 'back') { entry = entry.slice(0, -1); dots(); return; }
         if (!/^\d$/.test(k) || entry.length >= LEN) return;
@@ -272,7 +340,8 @@ const Lock = (() => {
       let touchedAt = 0;
       root.addEventListener('pointerdown', e => {
         const b = e.target.closest('[data-pin]');
-        if (!b || e.pointerType === 'mouse') return;
+        // Not the Face ID button: Safari only asks for a face from a full tap (its click)
+        if (!b || e.pointerType === 'mouse' || b.dataset.pin === 'bio') return;
         e.preventDefault();
         touchedAt = Date.now();
         press(b.dataset.pin);
@@ -288,6 +357,8 @@ const Lock = (() => {
         else if (e.key === 'Escape' && opts.cancel) press('cancel');
       }
       document.addEventListener('keydown', onKey);
+      // The lock screen asks for the face straight away; if the phone wants a tap first, the button is there
+      if (opts.onBio && opts.bioAuto) setTimeout(() => { if (root.isConnected) press('bio', true); }, 300);
     });
   }
 
@@ -301,6 +372,8 @@ const Lock = (() => {
   function askCurrent(title, cancel = true) {
     return pad({
       title, sub: 'ใส่รหัส PIN 6 หลัก', cancel, forgot: !cancel, guard: true, onForgot: onForgot, video: !cancel,
+      onBio: !cancel && bioSet() ? async () => { const ok = await bioCheck(); if (ok) write('pinFails', null); return ok; } : null,
+      bioAuto: true,
       onPin: async pin => {
         const r = await check(pin);
         return r === true ? true : r === 'wait' ? 'ใส่ผิดหลายครั้ง' : wrongText();
@@ -387,10 +460,11 @@ const Lock = (() => {
 
   function clear() {
     write('pin', null);
+    write('bio', null);
     write('pinFails', null);
     write('pinDelay', null);
     cover(false);
   }
 
-  return { isSet, isLocked: () => locked, gate, lockNow, setup, change, disable, clear, delay, setDelay, videoInfo, setVideo, setLoopEnd, clearVideo };
+  return { isSet, isLocked: () => locked, gate, lockNow, setup, change, disable, clear, delay, setDelay, videoInfo, setVideo, setLoopEnd, clearVideo, bioSet, bioAvailable, bioEnable, bioDisable };
 })();
