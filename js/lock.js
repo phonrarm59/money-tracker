@@ -195,12 +195,18 @@ const Lock = (() => {
   const unb64url = str => unb64(str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4));
   const bioSet = () => Boolean(read('bio'));
 
-  async function bioAvailable() {
-    try {
-      return Boolean(window.PublicKeyCredential && navigator.credentials && window.isSecureContext
-        && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
-    } catch { return false; }
+  // What the browser says: api (passkeys exist here at all) and platform (it reports a face/fingerprint check on
+  // this device). iOS can report platform: false from a home-screen app and still do Face ID, so only api is
+  // needed to try.
+  async function bioSupport() {
+    const api = Boolean(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create && window.isSecureContext);
+    let platform = null;
+    if (api && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+      try { platform = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { platform = null; }
+    }
+    return { api, platform };
   }
+  const bioAvailable = async () => (await bioSupport()).api;
 
   // Asks the phone; resolves true when the face check passed, false otherwise (cancelled, failed, not set)
   async function bioCheck() {
@@ -223,7 +229,7 @@ const Lock = (() => {
 
   // Settings: the PIN first, then the phone makes the passkey. Resolves true when done, or a message
   async function bioEnable() {
-    if (!(await bioAvailable())) return 'เครื่องนี้ใช้ Face ID กับเว็บแอปไม่ได้';
+    if (!(await bioAvailable())) return 'เบราว์เซอร์นี้ไม่มีระบบ passkey จึงใช้ Face ID ไม่ได้';
     if (!(await askCurrent('ใส่ PIN เพื่อเปิด Face ID'))) return false;
     try {
       const cred = await navigator.credentials.create({ publicKey: {
@@ -237,7 +243,9 @@ const Lock = (() => {
       write('bio', { id: b64url(cred.rawId) });
       return true;
     } catch (err) {
-      return err && err.name === 'NotAllowedError' ? 'ยกเลิกแล้ว' : `เปิด Face ID ไม่ได้: ${err && err.message}`;
+      // The phone's own words, so the cause shows (e.g. iCloud Keychain off, or no passcode set)
+      if (err && err.name === 'NotAllowedError') return 'ยกเลิกแล้ว หรือ iPhone ไม่อนุญาต (ลองเปิด iCloud Keychain / รหัสผ่าน ในการตั้งค่า iPhone แล้วลองใหม่)';
+      return `เปิด Face ID ไม่ได้ (${err && err.name}: ${err && err.message})`;
     }
   }
   const bioDisable = () => write('bio', null);
@@ -466,5 +474,5 @@ const Lock = (() => {
     cover(false);
   }
 
-  return { isSet, isLocked: () => locked, gate, lockNow, setup, change, disable, clear, delay, setDelay, videoInfo, setVideo, setLoopEnd, clearVideo, bioSet, bioAvailable, bioEnable, bioDisable };
+  return { isSet, isLocked: () => locked, gate, lockNow, setup, change, disable, clear, delay, setDelay, videoInfo, setVideo, setLoopEnd, clearVideo, bioSet, bioAvailable, bioSupport, bioEnable, bioDisable };
 })();

@@ -367,7 +367,7 @@
       // Face ID: a stand-in for the phone's passkey (answers ok / cancel / no face check)
       const fakeAuth = { answer: 'ok', made: null, asked: 0 };
       const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, writable: true, value: { isUserVerifyingPlatformAuthenticatorAvailable: async () => true } });
+      Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, writable: true, value: { isUserVerifyingPlatformAuthenticatorAvailable: async () => false } }); // as an iPhone home-screen app may say
       Object.defineProperty(navigator, 'credentials', { configurable: true, value: {
         create: async o => { fakeAuth.made = o.publicKey; return { rawId: new Uint8Array([7, 7, 7]).buffer }; },
         get: async o => {
@@ -380,7 +380,9 @@
         },
       } });
       location.hash = '#settings';
-      (await until(() => document.querySelector('[data-act="bio-on"]'), 8000)).click();
+      const bioOn = await until(() => document.querySelector('[data-act="bio-on"]'), 8000);
+      eq('face id: offered even when the phone says no face check for the web', Boolean(bioOn) && /ลองกดดูได้/.test(document.querySelector('#pin-card').textContent), true);
+      bioOn.click();
       await until(() => document.querySelector('.pin-screen'));
       typePin('111111');
       eq('face id: on after the PIN, as a passkey on this phone', await until(() => Lock.bioSet(), 8000) && [fakeAuth.made.authenticatorSelection.authenticatorAttachment, fakeAuth.made.authenticatorSelection.userVerification], ['platform', 'required']);

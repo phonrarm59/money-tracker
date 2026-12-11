@@ -658,11 +658,13 @@ async function pinCard() {
   const d = Lock.delay();
   const v = on ? await Lock.videoInfo().catch(() => null) : null;
   const bio = Lock.bioSet();
-  const canBio = on && !bio && await Lock.bioAvailable();
+  const sup = on && !bio ? await Lock.bioSupport() : null;
   const bioPart = !on ? '' : bio
     ? `<p class="small mt-16">ปลดล็อกด้วย Face ID: <b>เปิดอยู่</b></p><button class="btn block" data-act="bio-off">ปิด Face ID</button>`
-    : canBio ? `<p class="small mt-16">ปลดล็อกด้วยการสแกนหน้าแทนการกด PIN (ยังใช้ PIN ได้เสมอ)</p><button class="btn primary block" data-act="bio-on">เปิด Face ID</button>`
-    : '<p class="muted small mt-16">Face ID: เครื่องหรือเบราว์เซอร์นี้ยังใช้กับเว็บแอปไม่ได้ (ต้องเปิดผ่าน https บน iPhone ที่ตั้ง Face ID ไว้)</p>';
+    : sup.api ? `<p class="small mt-16">ปลดล็อกด้วยการสแกนหน้าแทนการกด PIN (ยังใช้ PIN ได้เสมอ)</p>
+        ${sup.platform === false ? '<p class="muted small">เครื่องแจ้งว่าไม่พบ Face ID สำหรับเว็บ แต่ iPhone บางรุ่นแจ้งแบบนี้ทั้งที่ใช้ได้ ลองกดดูได้</p>' : ''}
+        <button class="btn primary block" data-act="bio-on">เปิด Face ID</button>`
+    : '<p class="muted small mt-16">Face ID: เบราว์เซอร์นี้ไม่มีระบบ passkey (ต้องเปิดผ่าน https)</p>';
   const videoPart = `<div class="pin-video-set">
       <p class="small">พื้นหลังหน้า PIN: <b>${v ? U.esc(v.name) : 'สีตามธีม'}</b>${v ? ` <span class="muted">(${(v.size / 1048576).toFixed(1)} MB เก็บในเครื่องนี้เท่านั้น)</span>` : ''}</p>
       ${v && v.duration ? `<label class="field"><span>เล่นวนถึงวินาทีที่ <b id="pin-loop-val">${(v.loopEnd || v.duration).toFixed(1)}</b> จาก ${v.duration.toFixed(1)} (ตัดท้ายคลิปออก)</span>
@@ -851,7 +853,7 @@ function bindGlobal() {
       'bio-on': async () => {
         const r = await Lock.bioEnable();
         if (r === true) toast('เปิด Face ID แล้ว ลองปิดแล้วเปิดแอปดู');
-        else if (r) toast(r);
+        else if (r) alert(r); // stays until read: the phone's message tells what to fix
         render();
       },
       'bio-off': () => { Lock.bioDisable(); toast('ปิด Face ID แล้ว'); render(); },
