@@ -240,23 +240,176 @@ const Mood = (() => {
       eyes, happyEyes, brows, smile, frown, flat, open, blush, tears, cloud, drops, coins, shadow,
       cur: null, clock: new T.Clock(), spin: 0, spinVel: 0, dragging: false,
       mats: { shirt, pants, collar: collar.material, ground: ground.material },
+      hairMat: dark, fx: buildPower(scene), power: null, camBase: new T.Vector3(0, 1.75, 7.4),
     };
     bindDrag(renderer.domElement);
   }
 
-  // Drag sideways to turn him around; he turns back slowly on his own
+  // Drag sideways to turn him around (he turns back slowly on his own); a tap powers him up
   function bindDrag(el) {
-    let lastX = 0;
-    el.addEventListener('pointerdown', e => { ctx.dragging = true; lastX = e.clientX; el.setPointerCapture(e.pointerId); });
+    let lastX = 0, downX = 0, downY = 0, downAt = 0;
+    el.addEventListener('pointerdown', e => {
+      ctx.dragging = true;
+      lastX = downX = e.clientX;
+      downY = e.clientY;
+      downAt = Date.now();
+      try { el.setPointerCapture(e.pointerId); } catch { /* a pointer the browser no longer tracks */ }
+    });
     el.addEventListener('pointermove', e => {
       if (!ctx.dragging) return;
       ctx.spinVel = (e.clientX - lastX) * 0.012;
       ctx.spin += ctx.spinVel;
       lastX = e.clientX;
     });
-    const end = () => { ctx.dragging = false; };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
+    el.addEventListener('pointerup', e => {
+      ctx.dragging = false;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) < 10 && Date.now() - downAt < 450) powerUp();
+    });
+    el.addEventListener('pointercancel', () => { ctx.dragging = false; });
+  }
+
+  // ---------- powering up (tap the character) ----------
+  // A golden flame aura, two light pillars, rocks lifting off the ground, a dust ring, a gold light on him and a
+  // shaking camera, for POWER_TIME seconds; meanwhile he takes the 'power' pose (see pose and figPose).
+  const POWER_TIME = 3.6;
+
+  function flameTexture() {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 128;
+    const g = c.getContext('2d');
+    g.translate(32, 80);
+    g.scale(1, 2.2); // a tall teardrop from a round glow
+    const grad = g.createRadialGradient(0, 0, 0, 0, 0, 30);
+    grad.addColorStop(0, 'rgba(255,255,240,1)');
+    grad.addColorStop(0.35, 'rgba(255,230,90,0.9)');
+    grad.addColorStop(0.7, 'rgba(255,170,20,0.35)');
+    grad.addColorStop(1, 'rgba(255,140,0,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(0, 0, 30, 0, Math.PI * 2);
+    g.fill();
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+  function beamTexture() {
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 256;
+    const g = c.getContext('2d');
+    const across = g.createLinearGradient(0, 0, 32, 0);
+    across.addColorStop(0, 'rgba(255,220,80,0)');
+    across.addColorStop(0.5, 'rgba(255,250,200,1)');
+    across.addColorStop(1, 'rgba(255,220,80,0)');
+    g.fillStyle = across;
+    g.fillRect(0, 0, 32, 256);
+    g.globalCompositeOperation = 'destination-in';
+    const along = g.createLinearGradient(0, 0, 0, 256);
+    along.addColorStop(0, 'rgba(0,0,0,0)');
+    along.addColorStop(0.25, 'rgba(0,0,0,1)');
+    along.addColorStop(1, 'rgba(0,0,0,1)');
+    g.fillStyle = along;
+    g.fillRect(0, 0, 32, 256);
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+
+  function buildPower(scene) {
+    const root = group(scene);
+    root.visible = false;
+    const glowMat = extra => new T.SpriteMaterial({ map: flameTexture(), color: 0xffe066, blending: T.AdditiveBlending, transparent: true, depthWrite: false, ...extra });
+    // Flames rising around the body
+    const flames = Array.from({ length: 46 }, (_, i) => {
+      const sp = new T.Sprite(glowMat({}));
+      sp.userData = { a: (i / 46) * Math.PI * 2 + (i % 3) * 0.4, r: 0.42 + (i % 5) * 0.09, h: (i % 7) * 0.33, speed: 0.9 + (i % 4) * 0.25, offset: (i * 0.37) % 1 };
+      root.add(sp);
+      return sp;
+    });
+    // A big soft glow behind him
+    const halo = new T.Sprite(glowMat({ color: 0xffd23f }));
+    halo.position.set(0, 1.45, -0.4);
+    root.add(halo);
+    // Light pillars on both sides, far behind
+    const beamMat = new T.MeshBasicMaterial({ map: beamTexture(), color: 0xfff1a8, blending: T.AdditiveBlending, transparent: true, depthWrite: false, side: T.DoubleSide });
+    const beams = [-1.55, 1.55].map(x => {
+      const b = mesh(new T.PlaneGeometry(0.42, 9), beamMat, x, 4.4, -2);
+      root.add(b);
+      return b;
+    });
+    // Rocks lifting off the ground
+    const rockMat = new T.MeshStandardMaterial({ color: 0xa0703f, roughness: 0.95, flatShading: true });
+    const rocks = Array.from({ length: 9 }, (_, i) => {
+      const r = mesh(new T.DodecahedronGeometry(0.1 + (i % 3) * 0.07, 0), rockMat);
+      const a = (i / 9) * Math.PI * 2 + 0.3;
+      r.userData = { a, dist: 1.25 + (i % 3) * 0.3, top: 1.2 + (i % 4) * 0.55, spin: 1 + (i % 3) };
+      root.add(r);
+      return r;
+    });
+    // A dust ring spreading on the ground
+    const ring = mesh(new T.RingGeometry(0.6, 0.85, 48), new T.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.02;
+    root.add(ring);
+    const light = new T.PointLight(0xffc533, 0, 6);
+    light.position.set(0, 1.5, 1.2);
+    root.add(light);
+    return { root, flames, halo, beams, rocks, ring, light, gold: new T.Color(0xffd23f) };
+  }
+
+  // 0 → 1 → 0 over the power-up
+  function powerLevel(now) {
+    const p = ctx.power;
+    if (!p) return 0;
+    const e = now - p.start;
+    if (e > POWER_TIME) { ctx.power = null; return 0; }
+    const up = Math.min(1, e / 0.35), down = Math.min(1, (POWER_TIME - e) / 0.5);
+    return Math.min(up, down);
+  }
+
+  function drawPower(pw, now) {
+    const c = ctx, fx = c.fx;
+    fx.root.visible = pw > 0.001;
+    if (!fx.root.visible) {
+      c.camera.position.copy(c.camBase);
+      return;
+    }
+    const e = now - c.power.start;
+    const flick = 0.85 + Math.sin(now * 37) * 0.08 + Math.sin(now * 23) * 0.07;
+    for (const sp of fx.flames) {
+      const u = sp.userData;
+      const k = (now * u.speed + u.offset) % 1;
+      const shrink = 1 - k * 0.65;
+      const z = Math.sin(u.a + now * 0.6) * u.r * 0.7 * shrink - 0.12;
+      sp.position.set(Math.cos(u.a + now * 0.6) * u.r * 1.1 * shrink, u.h + k * 1.3, z);
+      sp.scale.set(0.42 * shrink * pw, 1.05 * shrink * pw, 1);
+      // Flames in front of him are fainter, so the aura wraps around him instead of hiding him
+      sp.material.opacity = (1 - k) * 0.75 * pw * flick * (z > 0 ? 0.3 : 1);
+    }
+    fx.halo.scale.set(3.1 * pw * flick, 4.2 * pw * flick, 1);
+    fx.halo.material.opacity = 0.55 * pw;
+    fx.beams.forEach((b, i) => { b.material.opacity = pw * (0.55 + Math.sin(now * 19 + i) * 0.2); b.scale.x = 0.8 + Math.sin(now * 11 + i * 2) * 0.25; });
+    for (const r of fx.rocks) {
+      const u = r.userData;
+      const lift = Math.min(1, e / 2.2);
+      const y = u.top * (1 - (1 - lift) ** 3) + Math.sin(now * 3 + u.a) * 0.05;
+      r.position.set(Math.cos(u.a) * u.dist, y, Math.sin(u.a) * u.dist * 0.8 - 0.3);
+      r.rotation.set(now * u.spin, now * u.spin * 0.7, 0);
+      r.scale.setScalar(Math.max(0.001, Math.min(1, pw * 1.5)));
+    }
+    const rk = (now * 1.4) % 1;
+    fx.ring.scale.setScalar(1 + rk * 1.6);
+    fx.ring.material.opacity = (1 - rk) * 0.5 * pw;
+    fx.light.intensity = 4.5 * pw * flick;
+    // The camera shakes
+    const sh = 0.035 * pw;
+    c.camera.position.set(c.camBase.x + (Math.random() - 0.5) * sh, c.camBase.y + (Math.random() - 0.5) * sh, c.camBase.z);
+  }
+
+  function powerUp() {
+    if (!ctx) return;
+    ctx.power = { start: ctx.clock.elapsedTime };
   }
 
   // ---------- poses ----------
@@ -294,6 +447,14 @@ const Mood = (() => {
           rSx: 0.05, rSz: 0.05, lSx: -0.6, lSz: 0.45, lEx: -0.9,
         });
         break;
+      case 'power': { // knees bent wide, fists at his hips, chest out, head back, shaking
+        const shake = (Math.sin(t * 47) + Math.sin(t * 31)) * 0.015;
+        Object.assign(p, {
+          bodyY: -0.13, spineX: -0.16 + shake, neckX: -0.32, neckZ: shake * 2,
+          rSx: 0.35, rSz: 0.55, rEx: -1.45, lSx: 0.35, lSz: -0.55, lEx: -1.45, legSpread: 0.38, noPhone: true,
+        });
+        break;
+      }
       case 'miserable':
         Object.assign(p, {
           bodyY: -0.72, hipX: -1.45, spineX: 0.32 + Math.sin(t * 6) * 0.03, neckX: 0.42, neckZ: Math.sin(t * 1.3) * 0.1,
@@ -306,19 +467,19 @@ const Mood = (() => {
 
   function face(mood, t) {
     const c = ctx;
-    const blink = mood !== 'ecstatic' && (t % 3.6) < 0.12;
+    const blink = mood !== 'ecstatic' && mood !== 'power' && (t % 3.6) < 0.12;
     const showHappyEyes = mood === 'ecstatic';
     c.eyes.forEach(e => { e.visible = !showHappyEyes; e.scale.y = blink ? 0.15 : 1; });
     c.happyEyes.forEach(e => { e.visible = showHappyEyes; });
     c.smile.visible = mood === 'happy';
-    c.open.visible = mood === 'ecstatic';
+    c.open.visible = mood === 'ecstatic' || mood === 'power';
     c.flat.visible = mood === 'neutral';
     c.frown.visible = mood === 'sad' || mood === 'miserable';
     c.frown.scale.set(1, mood === 'sad' ? 0.55 : 1, 1);
     c.blush.forEach(b => { b.visible = mood === 'ecstatic' || mood === 'happy'; });
     // Brows: raised when happy, inner ends up when sad
-    const tilt = { ecstatic: 0, happy: 0, neutral: 0, sad: 0.3, miserable: 0.45 }[mood];
-    const lift = { ecstatic: 0.04, happy: 0.02, neutral: 0, sad: 0.01, miserable: 0.02 }[mood];
+    const tilt = { ecstatic: 0, happy: 0, neutral: 0, sad: 0.3, miserable: 0.45, power: -0.4 }[mood];
+    const lift = { ecstatic: 0.04, happy: 0.02, neutral: 0, sad: 0.01, miserable: 0.02, power: -0.01 }[mood];
     c.brows[0].rotation.z = -tilt;
     c.brows[1].rotation.z = tilt;
     c.brows.forEach(b => { b.position.y = 0.15 + lift; });
@@ -372,6 +533,7 @@ const Mood = (() => {
     // Between his eyes and the camera, so the screen is also partly visible to us; facing us when showing off
     target.lerp(c.camera.position, p.show ? 1 : 0.3);
     c.phone.lookAt(target);
+    c.phone.visible = !p.noPhone;
   }
 
   function frame() {
@@ -385,16 +547,28 @@ const Mood = (() => {
       c.spin *= 0.97; // drifts back to facing the camera
     }
     c.rig.rotation.y = c.spin + Math.sin(t * 0.4) * 0.18;
+    const now = c.clock.elapsedTime;
+    const pw = powerLevel(now);
+    const powering = Boolean(c.power);
+    // His hair turns gold while powering up
+    c.hairMat.color.setHex(COLORS.hair).lerp(c.fx.gold, pw);
+    c.hairMat.emissive.setHex(0xb45309).multiplyScalar(pw * 0.6);
     if (c.fig) {
-      playFor(state.mood);
-      if (c.fig.index === POSE) poseFigure(c.fig, state.mood, t, dt);
-      else c.fig.mixer.update(dt);
+      if (powering && c.fig.rig) {
+        if (c.fig.index !== 'power') { c.fig.mixer.stopAllAction(); c.fig.action = null; c.fig.index = 'power'; }
+        poseFigure(c.fig, 'power', now, dt);
+      } else {
+        playFor(state.mood);
+        if (c.fig.index === POSE) poseFigure(c.fig, state.mood, t, dt);
+        else c.fig.mixer.update(dt);
+      }
       // Drawn for a while without crashing the page: no need to hold it back next time
       if (!c.fig.fine && ++c.fig.frames > 30) { c.fig.fine = true; markFine(); }
     } else {
-      apply(pose(state.mood, t), dt);
+      apply(pose(powering ? 'power' : state.mood, powering ? now : t), dt);
     }
-    face(state.mood, t); // also the rain cloud and the coins, which the user's model gets too
+    face(powering ? 'power' : state.mood, t); // also the rain cloud and the coins, which the user's model gets too
+    drawPower(pw, now);
     c.renderer.render(c.scene, c.camera);
   }
 
@@ -875,6 +1049,15 @@ const Mood = (() => {
         blend(p, { thighR: [0.08, -1, 0.25 + swing * 0.2], shinR: [0.05, -1, 0.35 + swing * 0.3], hipX: -0.03 }, beat(c, 6.6, 8.6));
         break;
       }
+      case 'power': { // a wide, low stance, fists clenched at the hips, chest out, head back, shaking with effort
+        const shake = (Math.sin(t * 47) + Math.sin(t * 31)) * 0.012;
+        Object.assign(p, {
+          hop: 0, hipX: 0, twist: 0, roll: 0, bend: -0.16 + shake, neckX: -0.32, neckZ: shake * 2, lookY: 0, clavF: -0.1, clavD: -0.05,
+          upL: [0.55, -0.8, -0.22], foreL: [0.05, -0.9, 0.45], upR: [0.55, -0.8, -0.22], foreR: [0.05, -0.9, 0.45], curlL: 1.7, curlR: 1.7,
+          thighL: [0.38, -0.88, 0.28], shinL: [0.22, -1, -0.18], thighR: [0.38, -0.88, 0.28], shinR: [0.22, -1, -0.18],
+        });
+        break;
+      }
       case 'miserable': { // on his knees, shoulders shaking; hands over his face, pounding the ground
         const c = t % 8;
         const sob = Math.sin(t * 14) * 0.05;
@@ -959,7 +1142,7 @@ const Mood = (() => {
     let index = meta && meta.map && Number.isInteger(meta.map[mood]) ? meta.map[mood] : -1;
     if (index === POSE && !f.rig) index = -1;
     if (f.index === index) return;
-    const wasPosing = f.index === POSE;
+    const wasPosing = f.index === POSE || f.index === 'power';
     f.index = index;
     if (index === POSE) {
       f.mixer.stopAllAction();
@@ -983,7 +1166,8 @@ const Mood = (() => {
     ctx.renderer.setSize(w, h, false);
     ctx.camera.aspect = w / h;
     // Keep his whole body in view on narrow screens
-    ctx.camera.position.set(0, 1.75, Math.max(7.4, 7.4 * (0.9 / ctx.camera.aspect)));
+    ctx.camBase.set(0, 1.75, Math.max(7.4, 7.4 * (0.9 / ctx.camera.aspect))); // the power-up shakes it around here
+    ctx.camera.position.copy(ctx.camBase);
     ctx.camera.lookAt(0, 1.5, 0);
     ctx.camera.updateProjectionMatrix();
   }
@@ -1055,5 +1239,5 @@ const Mood = (() => {
     stage = null;
   }
 
-  return { mount, set, unmount, restyle, modelInfo, saveModel, setClip, clearModel, modelBlocked, retryModel, figure, POSE };
+  return { mount, set, unmount, restyle, powerUp, powering: () => Boolean(ctx && ctx.power), modelInfo, saveModel, setClip, clearModel, modelBlocked, retryModel, figure, POSE };
 })();

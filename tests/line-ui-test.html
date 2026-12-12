@@ -230,6 +230,18 @@
       await until(() => !document.querySelector('#char-card'));
       eq('own model: back to the man', [await Mood.modelInfo(), Mood.figure().own], [null, false]);
       eq('mood scene loads (or shows the emoji fallback)', Boolean(await until(() => stage.matches('.mood-ready, .mood-failed'), 15000)), true);
+      // A tap on him powers up for a few seconds; a drag only turns him
+      location.hash = '#mood';
+      const canvas = await until(() => document.querySelector('#mood-stage.mood-ready canvas.mood-canvas'), 15000);
+      eq('power up: the 3D scene is there to tap', Boolean(canvas), true);
+      if (canvas) {
+        const at = (type, x) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: 100, pointerId: 1, pointerType: 'touch' }));
+        at('pointerdown', 100); at('pointermove', 160); at('pointerup', 160);
+        eq('power up: a drag does not start it', Mood.powering(), false);
+        at('pointerdown', 100); at('pointerup', 102);
+        eq('power up: a tap starts it', Mood.powering(), true);
+        eq('power up: ends by itself', await until(() => !Mood.powering(), 6000), true);
+      }
 
       // Home: no category sections, latest entries can be tapped to edit
       location.hash = '#home';
